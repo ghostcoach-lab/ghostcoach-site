@@ -3,7 +3,7 @@
 Status today: the code does **not** collect VAT or sales tax. Customers pay the flat price ($79, $99, $499) wherever they live, although Terms section 7.2 says prices are excluding VAT and "VAT is applied at checkout". Before an ad runs in the US, Canada, UK, EU, Australia and New Zealand, either the money side must match the Terms or the Terms must change. Do the dashboard steps below, then ask for the code PR (Stripe Tax on subscriptions, a VAT-number field, and an invoice path for Lifetime).
 
 ## Decisions to make with the accountant (these change the code)
-1. **Price inclusive or exclusive of tax?** Exclusive: a Dutch customer pays $79 + 21% VAT. Inclusive: the customer pays $79 and you keep less. The Terms currently say exclusive.
+1. **Price inclusive or exclusive of tax?** DECIDED 2 Dec 2026: exclusive (tax is added on top), matching Terms 7.2. The consent lines already say "+ VAT if applicable".
 2. **Where must you register?** Stripe Tax calculates and reports tax, it does not register you. Target markets: US, Canada, UK, EU/EEA, Australia, New Zealand, Singapore. Figures below are my recollection and must be confirmed by the accountant (they change):
    | Market | Registration | Usual trigger for a foreign seller | Stripe registration type |
    | --- | --- | --- | --- |

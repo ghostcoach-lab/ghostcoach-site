@@ -471,9 +471,9 @@ function selectPlan(plan){
 // TERMS_VERSION must match the "Last updated" date on /terms/ — change it whenever the Terms change.
 // A test (tests/js/payment-terms-version.test.cjs) fails if they drift apart.
 var TERMS_VERSION = '2026-11-18';
-// Shown after the price in the tick-box text. Empty until the accountant confirms whether prices
-// include VAT. If prices are EXCLUSIVE of VAT, set this to ' + VAT if applicable'.
-var VAT_NOTE = '';
+// Shown after the price in the tick-box text. Founder decision (2 Dec 2026): tax is added on top of the
+// price (exclusive), matching Terms 7.2. Tax collection itself ships with the Stripe Tax code PR.
+var VAT_NOTE = ' + VAT if applicable';
 // Live values from Stripe (set by loadQuote). Nothing below hard-codes a price or a date.
 var QUOTE = null;
 
