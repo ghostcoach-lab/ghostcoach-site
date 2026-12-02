@@ -85,9 +85,11 @@ nav{position:fixed;top:0;left:0;right:0;z-index:100;background:rgba(15,17,23,0.9
 
 
 /* WHY BOX */
-.why-box{background:#F7F5F0;border-radius:10px;padding:14px 16px;border-left:2px solid rgba(200,134,30,0.35);margin-top:16px;}
-.why-label{font-size:10px;font-weight:600;letter-spacing:.1em;text-transform:uppercase;color:#C8861E;margin-bottom:6px;}
-.why-text{font-size:12px;color:#2E3140;line-height:1.7;}
+.cta-help{font-size:12px;color:#D85A30;text-align:center;margin-top:6px;display:none;}
+.consent-box{margin-top:16px;padding:14px 16px;background:#fff;border:0.5px solid rgba(15,17,23,0.14);border-radius:10px;}
+.consent-row{display:flex;gap:10px;align-items:flex-start;font-size:12px;color:#2E3140;line-height:1.6;margin-top:9px;cursor:pointer;}
+.consent-row input{margin-top:3px;flex:none;width:16px;height:16px;accent-color:#C8861E;}
+.consent-row a{color:#2E3140;text-decoration:underline;}
 
 /* CTA */
 .cta-btn{width:100%;background:#C8861E;color:#0F1117;font-family:'DM Sans',sans-serif;font-size:15px;font-weight:600;padding:14px;border-radius:10px;border:none;cursor:pointer;transition:background .2s;margin-top:16px;}
@@ -209,15 +211,15 @@ nav{position:fixed;top:0;left:0;right:0;z-index:100;background:rgba(15,17,23,0.9
         <div class="plan-row">
           <div class="plan-opt sel" id="opt-builder" onclick="selectPlan('builder')">
             <span class="plan-opt-name">Builder</span>
-            <span class="plan-opt-price">$79 / month</span>
+            <span class="plan-opt-price" data-price-plan="builder">US$79 / month</span>
           </div>
           <div class="plan-opt" id="opt-operator" onclick="selectPlan('operator')">
             <span class="plan-opt-name">Operator</span>
-            <span class="plan-opt-price">$99 / month</span>
+            <span class="plan-opt-price" data-price-plan="operator">US$99 / month</span>
           </div>
           <div class="plan-opt" id="opt-lifetime" onclick="selectPlan('lifetime')">
             <span class="plan-opt-name">Lifetime</span>
-            <span class="plan-opt-price">$499 once</span>
+            <span class="plan-opt-price" data-price-plan="lifetime">US$499 once</span>
           </div>
         </div>
       </div>
@@ -228,7 +230,7 @@ nav{position:fixed;top:0;left:0;right:0;z-index:100;background:rgba(15,17,23,0.9
       <div class="card-title">Payment details</div>
 
       <div class="trial-note">
-        <strong>No charge today.</strong> Your card is saved now and charged on day 15 — only if you haven't cancelled your trial. We'll remind you 3 days before it ends.
+        <strong>No charge today.</strong> <span id="trial-note-text">Loading today's price and trial end date…</span>
       </div>
 
       <!-- Card brand logos -->
@@ -241,18 +243,25 @@ nav{position:fixed;top:0;left:0;right:0;z-index:100;background:rgba(15,17,23,0.9
       </div>
 
 
-      <!-- Why we ask -->
-      <div class="why-box">
-        <div class="why-label">Why do we ask for this?</div>
-        <div class="why-text">We ask for your payment details to confirm you're a real person and to ensure your subscription and coaching continue without interruption when your trial ends. You won't be charged until day 15.</div>
+      <!-- Price disclosure + consent (recorded server-side with the exact text shown) -->
+      <div class="consent-box" id="consent-box">
+        <label class="consent-row">
+          <input type="checkbox" id="consent-terms" onchange="validateCard()">
+          <span id="consent-terms-text">I agree to the <a href="/terms/" target="_blank" rel="noopener">Terms</a>. *</span>
+        </label>
+        <label class="consent-row" id="consent-immediate-row">
+          <input type="checkbox" id="consent-immediate" onchange="validateCard()">
+          <span id="consent-immediate-text">Start my access now. I understand I lose my 14-day right to withdraw once the service is fully provided (Terms 9.2). *</span>
+        </label>
       </div>
 
       <!-- CTA -->
-      <button class="cta-btn" id="cta-btn" disabled onclick="handleStart()">Start my 14-day trial →</button>
+      <button class="cta-btn" id="cta-btn" disabled onclick="handleStart()">Start my 14-day free trial →</button>
+      <div class="cta-help" id="cta-help"></div>
 
       <div class="secure-row">
         <svg width="11" height="13" viewBox="0 0 11 13" fill="none"><path d="M5.5 0L0 2v4c0 3.3 2.3 6.4 5.5 7C8.7 12.4 11 9.3 11 6V2L5.5 0z" fill="#8B8A98"/></svg>
-        <span class="secure-text">Payments secured by Stripe. We never store your card details.</span>
+        <span class="secure-text">Secure payment by Stripe. We never see your card number. · <a href="/privacy/" target="_blank" rel="noopener" style="color:inherit;text-decoration:underline;">Privacy Policy</a></span>
       </div>
     </div>
 
@@ -447,22 +456,149 @@ function selectPlan(plan){
   const whyBox = document.querySelector('.why-box');
   if(whyBox) whyBox.style.display = (plan === 'lifetime') ? 'none' : '';
   const cta = document.getElementById('cta-btn');
-  if(cta) cta.textContent = (plan === 'lifetime') ? 'Get lifetime access →' : 'Start my 14-day trial →';
+  if(cta) cta.textContent = (plan === 'lifetime') ? 'Pay US$499 — get lifetime access →' : 'Start my 14-day free trial →';
 
   let label;
-  if(plan === 'lifetime') label = 'Lifetime · Operator features for life';
+  if(plan === 'lifetime') label = 'Lifetime · Operator plan, for as long as GhostCoach is offered';
   else if(plan === 'operator') label = 'Operator plan · 14-day trial';
   else label = 'Builder plan · 14-day trial';
   document.getElementById('profile-plan-label').textContent = label;
   if (isReturning) applyReturningCopy(plan);
+  renderDisclosure();
+}
+
+// ── Price disclosure + consent ───────────────────────────────
+// TERMS_VERSION must match the "Last updated" date on /terms/ — change it whenever the Terms change.
+// A test (tests/js/payment-terms-version.test.cjs) fails if they drift apart.
+var TERMS_VERSION = '2026-11-18';
+// Shown after the price in the tick-box text. Founder decision (2 Dec 2026): tax is added on top of the
+// price (exclusive), matching Terms 7.2. Tax collection itself ships with the Stripe Tax code PR.
+var VAT_NOTE = ' + VAT if applicable';
+// Live values from Stripe (set by loadQuote). Nothing below hard-codes a price or a date.
+var QUOTE = null;
+
+function moneyText(plan){
+  const p = QUOTE && QUOTE.prices && QUOTE.prices[plan];
+  if (!p) return null;
+  const major = p.amount_cents / 100;
+  const n = Number.isInteger(major) ? String(major) : major.toFixed(2);
+  return (p.currency === 'usd' ? 'US$' : p.currency.toUpperCase() + ' ') + n;
+}
+function trialEndParts(){
+  // Trial end comes from the server quote (the same value Stripe will use), shown in the visitor's own time zone.
+  const d = new Date((QUOTE ? QUOTE.trial_end : 0) * 1000);
+  const date = d.toLocaleDateString('en-GB', { day: 'numeric', month: 'long', year: 'numeric' });
+  const time = d.toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' });
+  const off = -d.getTimezoneOffset();
+  const sign = off >= 0 ? '+' : '-';
+  const hh = String(Math.floor(Math.abs(off) / 60)).padStart(2, '0');
+  const mm = String(Math.abs(off) % 60).padStart(2, '0');
+  return { date: date, time: time, utc: 'UTC' + sign + hh + (mm !== '00' ? ':' + mm : '') };
+}
+// The exact words on screen: top box, tick box 1, tick box 2. The server stores this text and its hash.
+function buildDisclosure(){
+  const plan = currentPlan;
+  const money = moneyText(plan);
+  if (!money) return null;
+  if (plan === 'lifetime') {
+    return {
+      top: 'Pay ' + money + ' once, today. No trial, no monthly fee. Operator access for as long as GhostCoach is offered. 30-day money-back guarantee: contact us and we refund in full.',
+      box1: 'I agree to the Terms and to the ' + money + ' one-time payment' + VAT_NOTE + '. *',
+      box2: 'Start my access now. I understand I lose my 14-day right to withdraw once the service is fully provided; my 30-day guarantee still applies (Terms 9.2, 9.5). *',
+      price: money + ' one-time', date: 'today'
+    };
+  }
+  const box2 = 'Start my access now. I understand I lose my 14-day right to withdraw once the service is fully provided (Terms 9.2). *';
+  if (isReturning) {
+    const name = plan === 'operator' ? 'Operator' : 'Builder';
+    return {
+      top: 'Welcome back. Your ' + name + ' plan restarts today: you pay ' + money + ' now, then ' + money + ' a month until you cancel. Cancel any time: Account → Plan & billing.',
+      box1: 'I agree to the Terms and to ' + money + '/month' + VAT_NOTE + ', charged today and then automatically every month until I cancel. *',
+      box2: box2, price: money + '/month', date: 'today'
+    };
+  }
+  const t = trialEndParts();
+  return {
+    top: 'No charge today. Free until ' + t.date + ', ' + t.time + ' (' + t.utc + '). Cancel before then and you pay nothing: Account → Plan & billing.',
+    box1: 'I agree to the Terms and to ' + money + '/month' + VAT_NOTE + ', charged automatically from ' + t.date + ' until I cancel. *',
+    box2: box2, price: money + '/month', date: t.date
+  };
+}
+function renderDisclosure(){
+  const d = buildDisclosure();
+  const note = document.querySelector('.trial-note');
+  if (!d) { if (note) note.style.display = ''; return; }
+
+  // Top box (trial, restart and Lifetime all use it)
+  if (note) {
+    note.style.display = '';
+    note.textContent = '';
+    const parts = d.top.match(/^(No charge today\.|Pay [^.]*\.|Welcome back\.)(.*)$/);
+    const strong = document.createElement('strong');
+    strong.textContent = parts ? parts[1] : '';
+    note.appendChild(strong);
+    note.appendChild(document.createTextNode(parts ? parts[2] : d.top));
+  }
+
+  // Tick-box texts. "Terms" stays a link; the rest of the sentence is plain text.
+  const t1 = document.getElementById('consent-terms-text');
+  if (t1) {
+    t1.textContent = '';
+    const bits = d.box1.split('Terms');
+    t1.appendChild(document.createTextNode(bits[0]));
+    const a = document.createElement('a');
+    a.href = '/terms/'; a.target = '_blank'; a.rel = 'noopener'; a.textContent = 'Terms';
+    t1.appendChild(a);
+    t1.appendChild(document.createTextNode(bits.slice(1).join('Terms')));
+  }
+  const t2 = document.getElementById('consent-immediate-text');
+  if (t2) t2.textContent = d.box2;
+
+  // The ticks belong to the wording shown. If the wording changes (plan switched), ask again.
+  const key = d.top + '|' + d.box1 + '|' + d.box2;
+  const terms = document.getElementById('consent-terms'), imm = document.getElementById('consent-immediate');
+  if (note && note.dataset.last && note.dataset.last !== key) { terms.checked = false; imm.checked = false; }
+  if (note) note.dataset.last = key;
+
+  // Button label and plan tiles use the live price as well.
+  const cta = document.getElementById('cta-btn');
+  if (cta && currentPlan === 'lifetime' && !cta.dataset.busy) {
+    cta.textContent = 'Pay ' + moneyText('lifetime') + ' — get lifetime access →';
+  } else if (cta && isReturning && currentPlan !== 'lifetime' && !cta.dataset.busy) {
+    cta.textContent = 'Restart my plan — pay ' + moneyText(currentPlan) + ' →';
+  }
+  document.querySelectorAll('[data-price-plan]').forEach(function (el) {
+    const plan = el.getAttribute('data-price-plan');
+    const m = moneyText(plan);
+    if (m) el.textContent = plan === 'lifetime' ? m + ' once' : m + ' / month';
+  });
+  // validateCard needs the card field, which is created later in the page: skip on first load.
+  try { validateCard(); } catch (e) { /* card field not ready yet */ }
+}
+async function loadQuote(){
+  try {
+    const session = await getUsableSession();
+    if (!session) { showSessionExpired(); return; }
+    const res = await fetch(`${GC.SUPABASE_URL}/functions/v1/stripe-setup`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'Authorization': `Bearer ${session.access_token}` },
+      body: JSON.stringify({ action: 'quote' })
+    });
+    if (!res.ok) throw new Error('quote ' + res.status);
+    QUOTE = await res.json();
+    renderDisclosure();
+  } catch (e) {
+    console.warn('Could not load live prices:', e && e.message);
+    const note = document.querySelector('.trial-note');
+    if (note) { note.style.display = ''; note.textContent = 'We could not load today’s price. Please reload the page.'; }
+  }
 }
 
 // ── Returning customer (subscription ended, restarting) ──────
 // No free trial the second time: the card is charged today. The page must say so.
-const RETURN_PRICE = { builder: '$79', operator: '$99' };
 function applyReturningCopy(plan){
   if (plan === 'lifetime') { applyReturningLifetimeCopy(); return; }
-  const price = RETURN_PRICE[plan] || RETURN_PRICE.builder;
+  const price = moneyText(plan) || '';
   const name = plan === 'operator' ? 'Operator' : 'Builder';
   const trialNote = document.querySelector('.trial-note');
   if (trialNote) {
@@ -493,13 +629,13 @@ function applyReturningLifetimeCopy(){
     strong.textContent = 'Welcome back.';
     trialNote.appendChild(strong);
     trialNote.appendChild(document.createTextNode(
-      ' Lifetime is a one-time payment of $499, with no monthly fee. Your card is charged today.'
+      ' Lifetime is a one-time payment of ' + (moneyText('lifetime') || '') + ', with no monthly fee. Your card is charged today.'
     ));
   }
   const whyBox = document.querySelector('.why-box');
   if (whyBox) whyBox.style.display = 'none';
   const cta = document.getElementById('cta-btn');
-  if (cta) cta.textContent = 'Get lifetime access \u2014 pay $499 \u2192';
+  if (cta) cta.textContent = 'Pay ' + (moneyText('lifetime') || '') + ' \u2014 get lifetime access \u2192';
   const step3 = document.getElementById('step3-label');
   if (step3) step3.textContent = 'Restart plan';
 }
@@ -539,7 +675,13 @@ function validateCard(){
   const btn = document.getElementById('cta-btn');
   const firstname = document.getElementById('p-firstname').value.trim();
   const country = document.getElementById('p-country').value;
-  btn.disabled = !(cardComplete && firstname && country);
+  const consentsOk = document.getElementById('consent-terms').checked && document.getElementById('consent-immediate').checked;
+  btn.disabled = !(QUOTE && cardComplete && firstname && country && consentsOk);
+  const help = document.getElementById('cta-help');
+  if (help) {
+    help.style.display = consentsOk ? 'none' : 'block';
+    help.textContent = currentPlan === 'lifetime' ? 'Tick both boxes to buy lifetime access.' : 'Tick both boxes to start your trial.';
+  }
 }
 
 // ── Login check before taking a payment ───────────────────────
@@ -635,42 +777,75 @@ async function handleStart(){
       return;
     }
 
-    // 1. Tokenise card via Stripe.js — card data never touches our code
-    const { paymentMethod, error } = await stripe.createPaymentMethod({
-      type: 'card',
-      card: cardElement,
-      billing_details: { email }
-    });
-    if (error) {
-      cardErrEl.textContent = error.message;
-      cardErrEl.style.display = 'block';
-      btn.disabled = false;
-      btn.textContent = originalText;
-      return;
-    }
-
-    // 2. Call Supabase Edge Function to create the Stripe subscription
-    const res = await fetch(`${GC.SUPABASE_URL}/functions/v1/stripe-setup`, {
-      method: 'POST',
-      headers: {
-        'Content-Type': 'application/json',
-        'Authorization': `Bearer ${session.access_token}`
-      },
-      // The plan chosen on this page. The server only accepts builder/operator/lifetime
-      // and stores it on the account, so the switcher decides what is charged.
-      body: JSON.stringify({ payment_method_id: paymentMethod.id, plan: currentPlan })
-    });
+    // 1. Tell the server what the customer accepted (stored with the exact text shown),
+    //    and get a Stripe secret: a SetupIntent for trials/restarts, a PaymentIntent for Lifetime.
+    const disclosure = buildDisclosure();
+    if (!disclosure) throw new Error('Today\u2019s price has not loaded. Please reload the page.');
+    // Exactly what was on screen: top box, tick box 1, tick box 2.
+    const consentText = [disclosure.top, disclosure.box1, disclosure.box2].join('\n');
+    const callSetup = async (payload, accessToken) => {
+      const res = await fetch(`${GC.SUPABASE_URL}/functions/v1/stripe-setup`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', 'Authorization': `Bearer ${accessToken}` },
+        body: JSON.stringify(payload)
+      });
+      let data = {};
+      try { data = await res.json(); } catch (e) { /* non-JSON error body */ }
+      return { res, data };
+    };
+    const prep = await callSetup({
+      action: 'prepare',
+      plan: currentPlan,
+      trial_end: QUOTE.trial_end,
+      consent: {
+        accepted: true,
+        immediate_performance: document.getElementById('consent-immediate').checked,
+        terms_version: TERMS_VERSION,
+        disclosure_text: consentText,
+        price_display: disclosure.price,
+        first_charge_date: disclosure.date
+      }
+    }, session.access_token);
     // 401 = the server did not accept the login: same clear message + way forward.
-    if (res.status === 401) {
+    if (prep.res.status === 401) {
       showSessionExpired();
       btn.disabled = false;
       btn.textContent = originalText;
       return;
     }
-    const resData = await res.json();
-    if (!res.ok) throw new Error(resData.error || 'Could not start. Please try again.');
+    if (prep.data && prep.data.code === 'quote_expired' && prep.data.quote) {
+      // The price or trial end moved while the page was open: show the new wording and ask again.
+      QUOTE = prep.data.quote;
+      renderDisclosure();
+      throw new Error('The trial end time was refreshed. Please read the updated text and tick the boxes again.');
+    }
+    if (!prep.res.ok) throw new Error(prep.data.error || 'Could not start. Please try again.');
 
-    // Returning customer whose bank asks for extra confirmation (3-D Secure):
+    // 2. Stripe.js confirms the card. If the bank asks for 3-D Secure, Stripe shows it here.
+    //    Card data goes straight to Stripe and never touches our code.
+    const billing = { billing_details: { email } };
+    const stripeResult = prep.data.flow === 'lifetime'
+      ? await stripe.confirmCardPayment(prep.data.client_secret, { payment_method: Object.assign({ card: cardElement }, billing) })
+      : await stripe.confirmCardSetup(prep.data.client_secret, { payment_method: Object.assign({ card: cardElement }, billing) });
+    if (stripeResult.error) {
+      throw new Error(stripeResult.error.message || 'The bank did not confirm your card. Please try again.');
+    }
+
+    // 3. The server re-reads the result from Stripe and starts the plan.
+    const freshSession = (await getUsableSession()) || session;
+    const done = await callSetup({ action: 'confirm', plan: currentPlan, intent_id: prep.data.intent_id }, freshSession.access_token);
+    if (done.res.status === 401) {
+      showSessionExpired();
+      btn.disabled = false;
+      btn.textContent = originalText;
+      return;
+    }
+    // Already started (for example the page was submitted twice): carry on.
+    const alreadyStarted = done.res.status === 409 && ['trialing', 'active'].includes(done.data.status);
+    if (!done.res.ok && !alreadyStarted) throw new Error(done.data.error || 'Could not start. Please try again.');
+    const resData = done.data;
+
+    // Restart where the bank asks for extra confirmation on the first payment:
     // the server hands back a secret and we finish the payment here.
     if (resData.requires_action && resData.client_secret) {
       const { error: confirmError } = await stripe.confirmCardPayment(resData.client_secret);
@@ -772,6 +947,9 @@ async function handleStart(){
     btn.textContent = originalText;
   }
 }
+
+// Fetch live prices and the exact trial end from Stripe (via the stripe-setup function).
+loadQuote();
 </script>
   <script src="/js/cookie-banner.js"></script>
 </body>
