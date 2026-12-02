@@ -85,6 +85,11 @@ nav{position:fixed;top:0;left:0;right:0;z-index:100;background:rgba(15,17,23,0.9
 
 
 /* WHY BOX */
+.consent-box{margin-top:16px;padding:14px 16px;background:#fff;border:0.5px solid rgba(15,17,23,0.14);border-radius:10px;}
+.consent-summary{font-size:13px;color:#0F1117;line-height:1.6;margin-bottom:12px;font-weight:500;}
+.consent-row{display:flex;gap:10px;align-items:flex-start;font-size:12px;color:#2E3140;line-height:1.6;margin-top:9px;cursor:pointer;}
+.consent-row input{margin-top:3px;flex:none;width:16px;height:16px;accent-color:#C8861E;}
+.consent-row a{color:#2E3140;text-decoration:underline;}
 .why-box{background:#F7F5F0;border-radius:10px;padding:14px 16px;border-left:2px solid rgba(200,134,30,0.35);margin-top:16px;}
 .why-label{font-size:10px;font-weight:600;letter-spacing:.1em;text-transform:uppercase;color:#C8861E;margin-bottom:6px;}
 .why-text{font-size:12px;color:#2E3140;line-height:1.7;}
@@ -228,7 +233,7 @@ nav{position:fixed;top:0;left:0;right:0;z-index:100;background:rgba(15,17,23,0.9
       <div class="card-title">Payment details</div>
 
       <div class="trial-note">
-        <strong>No charge today.</strong> Your card is saved now and charged on day 15 — only if you haven't cancelled your trial. We'll remind you 3 days before it ends.
+        <strong>No charge today.</strong> Your card is saved now and charged on <span class="js-charge-date">day 15</span> — only if you haven't cancelled before then.
       </div>
 
       <!-- Card brand logos -->
@@ -244,7 +249,21 @@ nav{position:fixed;top:0;left:0;right:0;z-index:100;background:rgba(15,17,23,0.9
       <!-- Why we ask -->
       <div class="why-box">
         <div class="why-label">Why do we ask for this?</div>
-        <div class="why-text">We ask for your payment details to confirm you're a real person and to ensure your subscription and coaching continue without interruption when your trial ends. You won't be charged until day 15.</div>
+        <div class="why-text">We save your card so your plan starts automatically on <span class="js-charge-date">day 15</span> unless you cancel. It also helps us prevent abuse.</div>
+      </div>
+
+      <!-- Price disclosure + consent (recorded server-side with the exact text shown) -->
+      <div class="consent-box" id="consent-box">
+        <div class="consent-summary" id="consent-summary"></div>
+        <label class="consent-row">
+          <input type="checkbox" id="consent-terms" onchange="validateCard()">
+          <span id="consent-terms-text">I have read and accept the <a href="/terms/" target="_blank" rel="noopener">Terms</a> and the <a href="/privacy/" target="_blank" rel="noopener">Privacy Policy</a>.</span>
+        </label>
+        <label class="consent-row">
+          <input type="checkbox" id="consent-immediate" onchange="validateCard()">
+          <span id="consent-immediate-text">I ask for my access to start immediately. I understand that once the service has been fully provided I lose my right of withdrawal (Terms, section 9.2).</span>
+        </label>
+        <div id="consent-error" class="field-err" role="alert"></div>
       </div>
 
       <!-- CTA -->
@@ -447,7 +466,7 @@ function selectPlan(plan){
   const whyBox = document.querySelector('.why-box');
   if(whyBox) whyBox.style.display = (plan === 'lifetime') ? 'none' : '';
   const cta = document.getElementById('cta-btn');
-  if(cta) cta.textContent = (plan === 'lifetime') ? 'Get lifetime access →' : 'Start my 14-day trial →';
+  if(cta) cta.textContent = (plan === 'lifetime') ? 'Pay $499 — get lifetime access →' : 'Start my 14-day trial →';
 
   let label;
   if(plan === 'lifetime') label = 'Lifetime · Operator features for life';
@@ -455,6 +474,59 @@ function selectPlan(plan){
   else label = 'Builder plan · 14-day trial';
   document.getElementById('profile-plan-label').textContent = label;
   if (isReturning) applyReturningCopy(plan);
+  renderDisclosure();
+}
+
+// ── Price disclosure + consent ───────────────────────────────
+// TERMS_VERSION must match the "Last updated" date on /terms/ — change it whenever the Terms change.
+const TERMS_VERSION = '2026-11-18';
+function chargeDateText(){
+  const d = new Date(Date.now() + 14 * 24 * 60 * 60 * 1000);
+  return d.toLocaleDateString('en-GB', { day: 'numeric', month: 'long', year: 'numeric' });
+}
+function buildDisclosure(){
+  const DISCLOSE_PRICE = { builder: 79, operator: 99 };
+  const plan = currentPlan;
+  const date = chargeDateText();
+  if (plan === 'lifetime') {
+    return {
+      text: 'US$499 one-time, charged now. No monthly fee. 30-day money-back guarantee. Access for as long as GhostCoach operates.',
+      price: 'US$499 one-time', date: 'today'
+    };
+  }
+  const price = 'US$' + DISCLOSE_PRICE[plan] + '/month';
+  const name = plan === 'operator' ? 'Operator' : 'Builder';
+  if (isReturning) {
+    return {
+      text: 'Your ' + name + ' plan restarts today. You pay ' + price.replace('/month', '') + ' now, then ' + price +
+            ', renewing monthly until you cancel. Cancel in Account \u2192 Plan & billing.',
+      price: price, date: 'today'
+    };
+  }
+  return {
+    text: 'After the 14-day trial: ' + price + ', first charged on ' + date + ', renewing monthly until you cancel. ' +
+          'Cancel any time before ' + date + ' and pay nothing. Cancel in Account \u2192 Plan & billing.',
+    price: price, date: date
+  };
+}
+function renderDisclosure(){
+  const d = buildDisclosure();
+  const el = document.getElementById('consent-summary');
+  if (el) el.textContent = d.text;
+  // The ticks belong to the wording shown. If the wording changes (plan switched), ask again.
+  const lastDisclosure = el ? (el.dataset.last || '') : '';
+  if (lastDisclosure && lastDisclosure !== d.text) {
+    document.getElementById('consent-terms').checked = false;
+    document.getElementById('consent-immediate').checked = false;
+  }
+  if (el) el.dataset.last = d.text;
+  document.querySelectorAll('.js-charge-date').forEach(n => { n.textContent = chargeDateText(); });
+  const imm = document.getElementById('consent-immediate-text');
+  if (imm) imm.textContent = currentPlan === 'lifetime'
+    ? 'I ask for my access to start immediately. I understand that once the service has been fully provided I lose my right of withdrawal, apart from the 30-day money-back guarantee (Terms, sections 9.2 and 9.5).'
+    : 'I ask for my access to start immediately. I understand that once the service has been fully provided I lose my right of withdrawal (Terms, section 9.2).';
+  // validateCard needs the card field, which is created later in the page: skip on first load.
+  try { validateCard(); } catch (e) { /* card field not ready yet */ }
 }
 
 // ── Returning customer (subscription ended, restarting) ──────
@@ -499,7 +571,7 @@ function applyReturningLifetimeCopy(){
   const whyBox = document.querySelector('.why-box');
   if (whyBox) whyBox.style.display = 'none';
   const cta = document.getElementById('cta-btn');
-  if (cta) cta.textContent = 'Get lifetime access \u2014 pay $499 \u2192';
+  if (cta) cta.textContent = 'Pay $499 \u2014 get lifetime access \u2192';
   const step3 = document.getElementById('step3-label');
   if (step3) step3.textContent = 'Restart plan';
 }
@@ -539,7 +611,8 @@ function validateCard(){
   const btn = document.getElementById('cta-btn');
   const firstname = document.getElementById('p-firstname').value.trim();
   const country = document.getElementById('p-country').value;
-  btn.disabled = !(cardComplete && firstname && country);
+  const consentsOk = document.getElementById('consent-terms').checked && document.getElementById('consent-immediate').checked;
+  btn.disabled = !(cardComplete && firstname && country && consentsOk);
 }
 
 // ── Login check before taking a payment ───────────────────────
@@ -635,42 +708,70 @@ async function handleStart(){
       return;
     }
 
-    // 1. Tokenise card via Stripe.js — card data never touches our code
-    const { paymentMethod, error } = await stripe.createPaymentMethod({
-      type: 'card',
-      card: cardElement,
-      billing_details: { email }
-    });
-    if (error) {
-      cardErrEl.textContent = error.message;
-      cardErrEl.style.display = 'block';
-      btn.disabled = false;
-      btn.textContent = originalText;
-      return;
-    }
-
-    // 2. Call Supabase Edge Function to create the Stripe subscription
-    const res = await fetch(`${GC.SUPABASE_URL}/functions/v1/stripe-setup`, {
-      method: 'POST',
-      headers: {
-        'Content-Type': 'application/json',
-        'Authorization': `Bearer ${session.access_token}`
-      },
-      // The plan chosen on this page. The server only accepts builder/operator/lifetime
-      // and stores it on the account, so the switcher decides what is charged.
-      body: JSON.stringify({ payment_method_id: paymentMethod.id, plan: currentPlan })
-    });
+    // 1. Tell the server what the customer accepted (stored with the exact text shown),
+    //    and get a Stripe secret: a SetupIntent for trials/restarts, a PaymentIntent for Lifetime.
+    const disclosure = buildDisclosure();
+    const consentText = [
+      disclosure.text,
+      document.getElementById('consent-terms-text').textContent.trim(),
+      document.getElementById('consent-immediate-text').textContent.trim()
+    ].join('\n');
+    const callSetup = async (payload, accessToken) => {
+      const res = await fetch(`${GC.SUPABASE_URL}/functions/v1/stripe-setup`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', 'Authorization': `Bearer ${accessToken}` },
+        body: JSON.stringify(payload)
+      });
+      let data = {};
+      try { data = await res.json(); } catch (e) { /* non-JSON error body */ }
+      return { res, data };
+    };
+    const prep = await callSetup({
+      action: 'prepare',
+      plan: currentPlan,
+      consent: {
+        accepted: true,
+        immediate_performance: document.getElementById('consent-immediate').checked,
+        terms_version: TERMS_VERSION,
+        disclosure_text: consentText,
+        price_display: disclosure.price,
+        first_charge_date: disclosure.date
+      }
+    }, session.access_token);
     // 401 = the server did not accept the login: same clear message + way forward.
-    if (res.status === 401) {
+    if (prep.res.status === 401) {
       showSessionExpired();
       btn.disabled = false;
       btn.textContent = originalText;
       return;
     }
-    const resData = await res.json();
-    if (!res.ok) throw new Error(resData.error || 'Could not start. Please try again.');
+    if (!prep.res.ok) throw new Error(prep.data.error || 'Could not start. Please try again.');
 
-    // Returning customer whose bank asks for extra confirmation (3-D Secure):
+    // 2. Stripe.js confirms the card. If the bank asks for 3-D Secure, Stripe shows it here.
+    //    Card data goes straight to Stripe and never touches our code.
+    const billing = { billing_details: { email } };
+    const stripeResult = prep.data.flow === 'lifetime'
+      ? await stripe.confirmCardPayment(prep.data.client_secret, { payment_method: Object.assign({ card: cardElement }, billing) })
+      : await stripe.confirmCardSetup(prep.data.client_secret, { payment_method: Object.assign({ card: cardElement }, billing) });
+    if (stripeResult.error) {
+      throw new Error(stripeResult.error.message || 'The bank did not confirm your card. Please try again.');
+    }
+
+    // 3. The server re-reads the result from Stripe and starts the plan.
+    const freshSession = (await getUsableSession()) || session;
+    const done = await callSetup({ action: 'confirm', plan: currentPlan, intent_id: prep.data.intent_id }, freshSession.access_token);
+    if (done.res.status === 401) {
+      showSessionExpired();
+      btn.disabled = false;
+      btn.textContent = originalText;
+      return;
+    }
+    // Already started (for example the page was submitted twice): carry on.
+    const alreadyStarted = done.res.status === 409 && ['trialing', 'active'].includes(done.data.status);
+    if (!done.res.ok && !alreadyStarted) throw new Error(done.data.error || 'Could not start. Please try again.');
+    const resData = done.data;
+
+    // Restart where the bank asks for extra confirmation on the first payment:
     // the server hands back a secret and we finish the payment here.
     if (resData.requires_action && resData.client_secret) {
       const { error: confirmError } = await stripe.confirmCardPayment(resData.client_secret);
