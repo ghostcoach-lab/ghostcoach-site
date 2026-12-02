@@ -27,6 +27,12 @@ export interface ConsentInput {
   first_charge_date?: string;
 }
 
+export interface Quote {
+  trial_end: number;
+  quoted_at: number;
+  prices: Record<Plan, { amount_cents: number; currency: string; interval: string | null }>;
+}
+
 export interface StripeSetupDeps {
   config: StripeSetupConfig;
   authenticate(token: string): Promise<{ userId: string } | null>;
@@ -46,6 +52,7 @@ export interface StripeSetupDeps {
     setDefaultPaymentMethod(customerId: string, paymentMethodId: string): Promise<void>;
     createSubscription(params: Record<string, unknown>, idempotencyKey: string): Promise<StripeSubscription>;
     cancelSubscription(id: string): Promise<void>;
+    retrievePrice(id: string): Promise<{ unit_amount: number | null; currency: string; interval: string | null }>;
   };
   log?: (...args: unknown[]) => void;
 }
@@ -76,6 +83,19 @@ const reply = (body: unknown, status = 200) =>
   new Response(JSON.stringify(body), { status, headers: { ...CORS, "Content-Type": "application/json" } });
 
 const RETURNING = ["canceled", "incomplete", "incomplete_expired"];
+const QUOTE_WINDOW_SECONDS = 3600; // a quoted trial end may be used for up to one hour
+
+export function formatMoney(amountCents: number, currency: string): string {
+  const major = amountCents / 100;
+  const text = Number.isInteger(major) ? String(major) : major.toFixed(2);
+  return (currency.toLowerCase() === "usd" ? "US$" : currency.toUpperCase() + " ") + text;
+}
+
+async function sha256Hex(text: string): Promise<string> {
+  const bytes = new TextEncoder().encode(text);
+  const digest = await crypto.subtle.digest("SHA-256", bytes);
+  return Array.from(new Uint8Array(digest)).map((b) => b.toString(16).padStart(2, "0")).join("");
+}
 
 export function validateConsent(value: unknown): ConsentInput | null {
   const c = value as Partial<ConsentInput> | null;
@@ -116,7 +136,10 @@ export function createStripeSetupHandler(deps: StripeSetupDeps) {
         return reply({ error: "Invalid JSON" }, 400);
       }
       const action = body.action;
-      if (action !== "prepare" && action !== "confirm") return reply({ error: "action must be prepare or confirm" }, 400);
+      if (action !== "quote" && action !== "prepare" && action !== "confirm") {
+        return reply({ error: "action must be quote, prepare or confirm" }, 400);
+      }
+      if (action === "quote") return reply(await makeQuote());
 
       const record = await deps.loadUser(userId);
       if (!record) return reply({ error: "User record not found" }, 404);
@@ -141,10 +164,50 @@ export function createStripeSetupHandler(deps: StripeSetupDeps) {
       if (action === "prepare") return await prepare();
       return await confirm();
 
+      // ── quote: live prices from Stripe and the exact trial end the page will show ──
+      async function makeQuote(): Promise<Quote> {
+        const price = async (id: string | undefined) => {
+          if (!id) throw new Error("No Stripe price configured");
+          const p = await stripe.retrievePrice(id);
+          if (p.unit_amount == null) throw new Error("Stripe price has no fixed amount");
+          return { amount_cents: p.unit_amount, currency: p.currency, interval: p.interval };
+        };
+        const now = Math.floor(Date.now() / 1000);
+        return {
+          trial_end: now + config.trialDays * 86400,
+          quoted_at: now,
+          prices: {
+            builder: await price(config.priceBuilder),
+            operator: await price(config.priceOperator),
+            lifetime: { amount_cents: config.lifetimeAmount, currency: "usd", interval: null },
+          },
+        };
+      }
+
       // ── prepare ────────────────────────────────────────────────────────────
       async function prepare(): Promise<Response> {
         const consent = validateConsent(body.consent);
         if (!consent) return reply({ error: "Please accept the terms to continue.", code: "consent_required" }, 400);
+
+        // The page shows live prices and a trial end it got from "quote". Check they are still
+        // valid and that the text the customer saw contains the real price.
+        const fresh = await makeQuote();
+        const quotedEnd = Number(body.trial_end);
+        const now = Math.floor(Date.now() / 1000);
+        let trialEnd = 0;
+        if (flow === "trial") {
+          const ok = Number.isInteger(quotedEnd)
+            && quotedEnd <= now + config.trialDays * 86400 + 60
+            && quotedEnd >= now + config.trialDays * 86400 - QUOTE_WINDOW_SECONDS;
+          if (!ok) return reply({ error: "The trial end date changed. Please check the text and tick the boxes again.", code: "quote_expired", quote: fresh }, 409);
+          trialEnd = quotedEnd;
+        }
+        const priceInfo = fresh.prices[plan];
+        const money = formatMoney(priceInfo.amount_cents, priceInfo.currency);
+        if (!consent.disclosure_text.includes(money)) {
+          return reply({ error: "The price shown is out of date. Please reload the page.", code: "quote_expired", quote: fresh }, 409);
+        }
+        const copyHash = await sha256Hex(consent.disclosure_text);
 
         if (flow === "lifetime") {
           const got = await deps.claimLifetimeSpot(userId, config.lifetimeLimit);
@@ -164,6 +227,10 @@ export function createStripeSetupHandler(deps: StripeSetupDeps) {
             immediate_performance: consent.immediate_performance,
             price_display: consent.price_display ?? null,
             first_charge_date: consent.first_charge_date ?? null,
+            price_cents: priceInfo.amount_cents,
+            currency: priceInfo.currency,
+            trial_end: trialEnd ? new Date(trialEnd * 1000).toISOString() : null,
+            copy_hash: copyHash,
             ip_address: (req.headers.get("x-forwarded-for") ?? "").split(",")[0].trim() || null,
             user_agent: (req.headers.get("user-agent") ?? "").slice(0, 400) || null,
           });
@@ -186,7 +253,7 @@ export function createStripeSetupHandler(deps: StripeSetupDeps) {
             customer: customerId,
             usage: "off_session",
             payment_method_types: ["card"],
-            metadata: { plan, flow, supabase_user_id: userId, consent_id: consentId, attempt },
+            metadata: { plan, flow, supabase_user_id: userId, consent_id: consentId, attempt, trial_end: String(trialEnd || "") },
           }, `setup-si-${consentId}`);
           await deps.attachConsentIntent(consentId, "setup_intent_id", setup.id);
           return reply({ flow, client_secret: setup.client_secret, intent_id: setup.id });
@@ -270,7 +337,8 @@ export function createStripeSetupHandler(deps: StripeSetupDeps) {
         const sub = await stripe.createSubscription({
           customer: si.customer,
           items: [{ price: priceId }],
-          trial_period_days: config.trialDays,
+          // The trial ends at exactly the time the customer was shown and agreed to.
+          trial_end: Number(si.metadata?.trial_end) || Math.floor(Date.now() / 1000) + config.trialDays * 86400,
           default_payment_method: si.payment_method,
           metadata: { plan, supabase_user_id: userId },
           payment_settings: { payment_method_types: ["card"], save_default_payment_method: "on_subscription" },

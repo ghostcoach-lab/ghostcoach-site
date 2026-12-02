@@ -14,6 +14,9 @@ const consent = {
   first_charge_date: "16 Dec 2026",
 };
 
+const lifetimeConsent = { ...consent, disclosure_text: "Pay US$499 once, today. No trial, no monthly fee. I agree to the Terms." };
+const inFourteenDays = () => Math.floor(Date.now() / 1000) + 14 * 86400;
+
 function setup(over: { user?: Record<string, unknown> | null; claim?: boolean; si?: Record<string, unknown>; pi?: Record<string, unknown>; sub?: Record<string, unknown> } = {}) {
   const calls: Record<string, unknown[][]> = {};
   const rec = (name: string, ...args: unknown[]) => { (calls[name] ??= []).push(args); };
@@ -38,6 +41,7 @@ function setup(over: { user?: Record<string, unknown> | null; claim?: boolean; s
       setDefaultPaymentMethod: async (...a) => rec("setDefault", ...a),
       createSubscription: async (p, k) => { rec("createSubscription", p, k); return { id: "sub_1", status: "trialing", trial_end: 1798000000, ...over.sub } as never; },
       cancelSubscription: async (id) => rec("cancelSub", id),
+      retrievePrice: async (id) => ({ unit_amount: id === "price_o" ? 9900 : 7900, currency: "usd", interval: "month" }),
     },
   });
   const call = (body: unknown, token = "good") =>
@@ -65,7 +69,7 @@ test("prepare requires consent and records nothing without it", async () => {
 
 test("trial prepare: records consent with ip, creates SetupIntent for off-session use, no charge", async () => {
   const { call, calls } = setup();
-  const res = await call({ action: "prepare", plan: "builder", consent });
+  const res = await call({ action: "prepare", plan: "builder", consent, trial_end: inFourteenDays() });
   assert.equal(res.status, 200);
   const body = await res.json();
   assert.equal(body.client_secret, "seti_1_secret");
@@ -75,6 +79,10 @@ test("trial prepare: records consent with ip, creates SetupIntent for off-sessio
   assert.equal(row.terms_version, "2026-11-18");
   assert.equal(row.ip_address, "203.0.113.9");
   assert.equal(row.disclosure_text, consent.disclosure_text);
+  assert.equal(row.price_cents, 7900);
+  assert.equal(row.currency, "usd");
+  assert.match(row.copy_hash as string, /^[0-9a-f]{64}$/);
+  assert.ok(row.trial_end);
   const si = calls.createSetupIntent[0][0] as Record<string, unknown>;
   assert.equal(si.usage, "off_session");
   assert.equal(si.customer, "cus_1");
@@ -84,14 +92,14 @@ test("trial prepare: records consent with ip, creates SetupIntent for off-sessio
 
 test("existing customer id is reused", async () => {
   const { call, calls } = setup({ user: { stripe_customer_id: "cus_old" } });
-  await call({ action: "prepare", plan: "operator", consent });
+  await call({ action: "prepare", plan: "operator", consent: { ...consent, disclosure_text: "US$99 per month after the trial. I agree." }, trial_end: inFourteenDays() });
   assert.equal(calls.createCustomer, undefined);
   assert.equal((calls.createSetupIntent[0][0] as Record<string, unknown>).customer, "cus_old");
 });
 
 test("lifetime prepare: claims a spot, creates a PaymentIntent that allows 3-D Secure", async () => {
   const { call, calls } = setup();
-  const res = await call({ action: "prepare", plan: "lifetime", consent });
+  const res = await call({ action: "prepare", plan: "lifetime", consent: lifetimeConsent });
   assert.equal(res.status, 200);
   assert.equal((await res.json()).client_secret, "pi_1_secret");
   assert.deepEqual(calls.claim[0], [USER, 50]);
@@ -104,7 +112,7 @@ test("lifetime prepare: claims a spot, creates a PaymentIntent that allows 3-D S
 
 test("lifetime sold out returns 409 and creates nothing", async () => {
   const { call, calls } = setup({ claim: false });
-  const res = await call({ action: "prepare", plan: "lifetime", consent });
+  const res = await call({ action: "prepare", plan: "lifetime", consent: lifetimeConsent });
   assert.equal(res.status, 409);
   assert.equal((await res.json()).code, "lifetime_sold_out");
   assert.equal(calls.createPaymentIntent, undefined);
@@ -115,7 +123,7 @@ test("lifetime spot is released if Stripe fails during prepare", async () => {
   const { call, calls } = setup();
   // Force a failure by making the consent insert throw through a bad user record path:
   const failing = createStripeSetupHandler({
-    config: readStripeSetupConfig(() => undefined),
+    config: readStripeSetupConfig((n) => ({ STRIPE_PRICE_BUILDER: "price_b", STRIPE_PRICE_OPERATOR: "price_o" } as Record<string, string>)[n]),
     authenticate: async () => ({ userId: USER }),
     loadUser: async () => ({ email: "a@b.co", plan: "builder", stripe_customer_id: "cus_1", status: "pending" }),
     updateUser: async () => {},
@@ -124,19 +132,20 @@ test("lifetime spot is released if Stripe fails during prepare", async () => {
     claimLifetimeSpot: async () => true,
     confirmLifetimeSpot: async () => {},
     releaseLifetimeSpot: async (...a) => { (calls.release ??= []).push(a); },
-    stripe: {} as never,
+    stripe: { retrievePrice: async () => ({ unit_amount: 7900, currency: "usd", interval: "month" }) } as never,
   });
-  const res = await failing(new Request("https://x.test/", { method: "POST", headers: { Authorization: "Bearer t" }, body: JSON.stringify({ action: "prepare", plan: "lifetime", consent }) }));
+  const res = await failing(new Request("https://x.test/", { method: "POST", headers: { Authorization: "Bearer t" }, body: JSON.stringify({ action: "prepare", plan: "lifetime", consent: lifetimeConsent }) }));
   assert.equal(res.status, 500);
   assert.equal(calls.release.length, 1);
 });
 
 test("trial confirm: reads the SetupIntent from Stripe, starts a 14-day trial, saves card as default", async () => {
-  const { call, calls } = setup();
+  const { call, calls } = setup({ si: { metadata: { supabase_user_id: USER, plan: "builder", trial_end: "1798000000" } } });
   const res = await call({ action: "confirm", plan: "builder", intent_id: "seti_1" });
   assert.equal(res.status, 200);
   const sub = calls.createSubscription[0][0] as Record<string, unknown>;
-  assert.equal(sub.trial_period_days, 14);
+  assert.equal(sub.trial_period_days, undefined);
+  assert.equal(sub.trial_end, 1798000000);
   assert.equal(sub.default_payment_method, "pm_1");
   assert.deepEqual(sub.items, [{ price: "price_b" }]);
   assert.deepEqual(calls.setDefault[0], ["cus_1", "pm_1"]);
@@ -205,8 +214,37 @@ test("returning customer needing 3-D Secure gets a client_secret; declined sub i
 });
 
 test("active customers get 409 and unknown actions get 400", async () => {
-  assert.equal((await setup({ user: { status: "trialing" } }).call({ action: "prepare", plan: "builder", consent })).status, 409);
+  assert.equal((await setup({ user: { status: "trialing" } }).call({ action: "prepare", plan: "builder", consent, trial_end: inFourteenDays() })).status, 409);
   assert.equal((await setup().call({ action: "charge" })).status, 400);
+});
+
+test("quote returns live Stripe prices and a trial end 14 days out", async () => {
+  const { call } = setup();
+  const body = await (await call({ action: "quote" })).json();
+  assert.equal(body.prices.builder.amount_cents, 7900);
+  assert.equal(body.prices.operator.amount_cents, 9900);
+  assert.equal(body.prices.lifetime.amount_cents, 49900);
+  assert.ok(Math.abs(body.trial_end - inFourteenDays()) < 5);
+});
+
+test("prepare refuses a stale trial end, a missing one, and text with the wrong price", async () => {
+  const { call, calls } = setup();
+  let res = await call({ action: "prepare", plan: "builder", consent, trial_end: inFourteenDays() - 7200 });
+  assert.equal(res.status, 409);
+  assert.equal((await res.json()).code, "quote_expired");
+  res = await call({ action: "prepare", plan: "builder", consent });
+  assert.equal(res.status, 409);
+  res = await call({ action: "prepare", plan: "builder", consent: { ...consent, disclosure_text: "After the trial: US$59 per month. I agree." }, trial_end: inFourteenDays() });
+  assert.equal(res.status, 409);
+  assert.equal(calls.recordConsent, undefined);
+  assert.equal(calls.createSetupIntent, undefined);
+});
+
+test("lifetime: stale price text is refused before a spot is claimed", async () => {
+  const { call, calls } = setup();
+  const res = await call({ action: "prepare", plan: "lifetime", consent });
+  assert.equal(res.status, 409);
+  assert.equal(calls.claim, undefined);
 });
 
 test("validateConsent", () => {

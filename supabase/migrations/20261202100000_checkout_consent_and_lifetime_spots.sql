@@ -16,6 +16,10 @@ create table public.checkout_consents (
   accepted_at timestamptz not null default now(),
   ip_address text,
   user_agent text,
+  price_cents integer,
+  currency text,
+  trial_end timestamptz,
+  copy_hash text,
   setup_intent_id text,
   payment_intent_id text
 );
@@ -23,7 +27,7 @@ create table public.checkout_consents (
 create index checkout_consents_user_idx on public.checkout_consents (user_id, accepted_at);
 
 comment on table public.checkout_consents is
-  'Evidence of what a customer accepted at checkout: exact disclosure text, terms version, plan, time. user_id is set to null if the account is erased; the row is kept for legal evidence (confirm retention period with the accountant or lawyer).';
+  'Evidence of what a customer accepted at checkout: exact disclosure text and its SHA-256 hash, terms version, plan, price, trial end, time. user_id is set to null if the account is erased; the row is kept for legal evidence (confirm retention period with the accountant or lawyer).';
 
 alter table public.checkout_consents enable row level security;
 revoke all on table public.checkout_consents from public, anon, authenticated;

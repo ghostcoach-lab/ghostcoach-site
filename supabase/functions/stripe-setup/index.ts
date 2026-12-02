@@ -82,6 +82,10 @@ const handler = createStripeSetupHandler({
       };
     },
     cancelSubscription: async (id) => { await stripe.subscriptions.cancel(id); },
+    retrievePrice: async (id) => {
+      const p = await stripe.prices.retrieve(id);
+      return { unit_amount: p.unit_amount, currency: p.currency, interval: p.recurring?.interval ?? null };
+    },
   },
 });
 
