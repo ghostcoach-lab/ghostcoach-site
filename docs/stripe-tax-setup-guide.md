@@ -4,14 +4,19 @@ Status today: the code does **not** collect VAT or sales tax. Customers pay the 
 
 ## Decisions to make with the accountant (these change the code)
 1. **Price inclusive or exclusive of tax?** Exclusive: a Dutch customer pays $79 + 21% VAT. Inclusive: the customer pays $79 and you keep less. The Terms currently say exclusive.
-2. **Where must you register?** Stripe Tax calculates tax, it does not register you. Ask the accountant to confirm for your turnover:
-   - **EU:** register once for the Union One-Stop Shop (OSS) through the Dutch tax authority (you already have VAT number NL005494142B97). Digital services sold to consumers in other EU countries have no threshold beyond EUR 10,000 per year across the EU.
-   - **UK:** UK VAT registration is required for UK consumer sales of digital services from the first sale if you are not UK established (confirm with the accountant).
-   - **Canada:** GST/HST registration is required once Canadian sales pass CAD 30,000 in 12 months; Quebec (QST) and BC/Saskatchewan/Manitoba have their own rules.
-   - **Australia:** GST registration once Australian sales pass AUD 75,000 in 12 months.
-   - **New Zealand:** GST registration once NZ sales pass NZD 60,000 in 12 months.
-   - **United States:** no federal VAT. State sales tax on SaaS depends on each state's rules and your sales in the state (economic nexus, often USD 100,000). Stripe Tax's **Monitor** feature shows when you approach a threshold.
-   Thresholds change: treat these as questions for the accountant, not facts.
+2. **Where must you register?** Stripe Tax calculates and reports tax, it does not register you. Target markets: US, Canada, UK, EU/EEA, Australia, New Zealand, Singapore. Figures below are my recollection and must be confirmed by the accountant (they change):
+   | Market | Registration | Usual trigger for a foreign seller | Stripe registration type |
+   | --- | --- | --- | --- |
+   | Netherlands | Dutch VAT (you have NL005494142B97) | Already registered | Netherlands, standard |
+   | EU (27 countries) | One-Stop Shop (OSS), filed in the Netherlands | EU-established sellers have a EUR 10,000 per year EU-wide limit for cross-border consumer sales, above it VAT of the customer's country applies | European Union, Union OSS |
+   | Norway, Iceland, Liechtenstein (EEA, not EU) | Own VAT registration each, not covered by OSS | Norway: NOK 50,000 (confirm); Iceland and Liechtenstein: ask | Country by country |
+   | UK | UK VAT registration (HMRC) | Non-UK sellers of digital services to consumers generally have no threshold | United Kingdom |
+   | Canada | GST/HST (federal), plus QST (Quebec), PST rules in BC, Saskatchewan, Manitoba | CAD 30,000 in 12 months for the federal rules | Canada (+ province registrations) |
+   | Australia | GST | AUD 75,000 in 12 months | Australia |
+   | New Zealand | GST | NZD 60,000 in 12 months | New Zealand |
+   | Singapore | GST (Overseas Vendor Registration) | Global turnover over SGD 1 million and Singapore consumer sales over SGD 100,000 | Singapore |
+   | United States | State sales tax, no federal VAT. SaaS is taxable in some states and not in others | Economic nexus per state, often USD 100,000 or 200 sales | One state at a time |
+   Practical order: register where there is no threshold or you will pass it first (EU OSS, UK), then watch the others with Stripe Tax **Monitor** (Tax → Overview) and add a registration when Stripe shows you approaching a threshold.
 3. **Business customers:** EU businesses with a valid VAT number can be invoiced without Dutch VAT (reverse charge). This needs a VAT number field on the payment page.
 
 ## Dashboard steps (about 30 minutes, test mode first)
