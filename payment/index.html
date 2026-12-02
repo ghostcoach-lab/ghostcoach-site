@@ -85,6 +85,8 @@ nav{position:fixed;top:0;left:0;right:0;z-index:100;background:rgba(15,17,23,0.9
 
 
 /* WHY BOX */
+.cta-sub{font-size:12px;color:#2E3140;text-align:center;margin-top:8px;line-height:1.5;}
+.cta-help{font-size:12px;color:#D85A30;text-align:center;margin-top:6px;display:none;}
 .consent-box{margin-top:16px;padding:14px 16px;background:#fff;border:0.5px solid rgba(15,17,23,0.14);border-radius:10px;}
 .consent-summary{font-size:13px;color:#0F1117;line-height:1.6;margin-bottom:12px;font-weight:500;}
 .consent-row{display:flex;gap:10px;align-items:flex-start;font-size:12px;color:#2E3140;line-height:1.6;margin-top:9px;cursor:pointer;}
@@ -198,7 +200,7 @@ nav{position:fixed;top:0;left:0;right:0;z-index:100;background:rgba(15,17,23,0.9
 
       <div class="field">
         <label>Country <span class="req">*</span></label>
-        <select id="p-country" onchange="validateCard()">
+        <select id="p-country" onchange="renderDisclosure()">
           <option value="">Select your country</option>
           <option>Afghanistan</option><option>Albania</option><option>Algeria</option><option>Andorra</option><option>Angola</option><option>Argentina</option><option>Armenia</option><option>Australia</option><option>Austria</option><option>Azerbaijan</option><option>Bahamas</option><option>Bahrain</option><option>Bangladesh</option><option>Belarus</option><option>Belgium</option><option>Belize</option><option>Bolivia</option><option>Bosnia</option><option>Botswana</option><option>Brazil</option><option>Bulgaria</option><option>Cambodia</option><option>Cameroon</option><option>Canada</option><option>Chile</option><option>China</option><option>Colombia</option><option>Costa Rica</option><option>Croatia</option><option>Cyprus</option><option>Czech Republic</option><option>Denmark</option><option>Ecuador</option><option>Egypt</option><option>Estonia</option><option>Ethiopia</option><option>Finland</option><option>France</option><option>Georgia</option><option>Germany</option><option>Ghana</option><option>Greece</option><option>Guatemala</option><option>Hungary</option><option>Iceland</option><option>India</option><option>Indonesia</option><option>Ireland</option><option>Israel</option><option>Italy</option><option>Japan</option><option>Jordan</option><option>Kazakhstan</option><option>Kenya</option><option>Latvia</option><option>Lebanon</option><option>Lithuania</option><option>Luxembourg</option><option>Malaysia</option><option>Malta</option><option>Mexico</option><option>Moldova</option><option>Morocco</option><option>Netherlands</option><option>New Zealand</option><option>Nigeria</option><option>Norway</option><option>Pakistan</option><option>Peru</option><option>Philippines</option><option>Poland</option><option>Portugal</option><option>Romania</option><option>Russia</option><option>Saudi Arabia</option><option>Senegal</option><option>Serbia</option><option>Singapore</option><option>Slovakia</option><option>Slovenia</option><option>South Africa</option><option>South Korea</option><option>Spain</option><option>Sri Lanka</option><option>Sweden</option><option>Switzerland</option><option>Tanzania</option><option>Thailand</option><option>Tunisia</option><option>Turkey</option><option>Uganda</option><option>Ukraine</option><option>United Arab Emirates</option><option>United Kingdom</option><option>United States</option><option>Uruguay</option><option>Uzbekistan</option><option>Venezuela</option><option>Vietnam</option><option>Zimbabwe</option>
         </select>
@@ -214,15 +216,15 @@ nav{position:fixed;top:0;left:0;right:0;z-index:100;background:rgba(15,17,23,0.9
         <div class="plan-row">
           <div class="plan-opt sel" id="opt-builder" onclick="selectPlan('builder')">
             <span class="plan-opt-name">Builder</span>
-            <span class="plan-opt-price">$79 / month</span>
+            <span class="plan-opt-price">US$79 / month</span>
           </div>
           <div class="plan-opt" id="opt-operator" onclick="selectPlan('operator')">
             <span class="plan-opt-name">Operator</span>
-            <span class="plan-opt-price">$99 / month</span>
+            <span class="plan-opt-price">US$99 / month</span>
           </div>
           <div class="plan-opt" id="opt-lifetime" onclick="selectPlan('lifetime')">
             <span class="plan-opt-name">Lifetime</span>
-            <span class="plan-opt-price">$499 once</span>
+            <span class="plan-opt-price">US$499 once</span>
           </div>
         </div>
       </div>
@@ -233,7 +235,7 @@ nav{position:fixed;top:0;left:0;right:0;z-index:100;background:rgba(15,17,23,0.9
       <div class="card-title">Payment details</div>
 
       <div class="trial-note">
-        <strong>No charge today.</strong> Your card is saved now and charged on <span class="js-charge-date">day 15</span> — only if you haven't cancelled before then.
+        <strong>No charge today.</strong> <span id="trial-note-text">Your free trial runs for 14 days. We charge on day 15 unless you cancel first.</span>
       </div>
 
       <!-- Card brand logos -->
@@ -249,7 +251,7 @@ nav{position:fixed;top:0;left:0;right:0;z-index:100;background:rgba(15,17,23,0.9
       <!-- Why we ask -->
       <div class="why-box">
         <div class="why-label">Why do we ask for this?</div>
-        <div class="why-text">We save your card so your plan starts automatically on <span class="js-charge-date">day 15</span> unless you cancel. It also helps us prevent abuse.</div>
+        <div class="why-text"><span id="why-text-dyn">Why we ask for your card: so your plan continues without a gap when the trial ends. You are not charged before day 15.</span></div>
       </div>
 
       <!-- Price disclosure + consent (recorded server-side with the exact text shown) -->
@@ -257,21 +259,23 @@ nav{position:fixed;top:0;left:0;right:0;z-index:100;background:rgba(15,17,23,0.9
         <div class="consent-summary" id="consent-summary"></div>
         <label class="consent-row">
           <input type="checkbox" id="consent-terms" onchange="validateCard()">
-          <span id="consent-terms-text">I have read and accept the <a href="/terms/" target="_blank" rel="noopener">Terms</a> and the <a href="/privacy/" target="_blank" rel="noopener">Privacy Policy</a>.</span>
+          <span id="consent-terms-text">I accept the <a href="/terms/" target="_blank" rel="noopener">Terms</a> and have read the <a href="/privacy/" target="_blank" rel="noopener">Privacy Policy</a>. *</span>
         </label>
-        <label class="consent-row">
+        <label class="consent-row" id="consent-immediate-row">
           <input type="checkbox" id="consent-immediate" onchange="validateCard()">
-          <span id="consent-immediate-text">I ask for my access to start immediately. I understand that once the service has been fully provided I lose my right of withdrawal (Terms, section 9.2).</span>
+          <span id="consent-immediate-text">I want my access to start now. I understand that once GhostCoach has fully provided the service, I lose my legal right to withdraw within 14 days (Terms, section 9.2). *</span>
         </label>
         <div id="consent-error" class="field-err" role="alert"></div>
       </div>
 
       <!-- CTA -->
-      <button class="cta-btn" id="cta-btn" disabled onclick="handleStart()">Start my 14-day trial →</button>
+      <button class="cta-btn" id="cta-btn" disabled onclick="handleStart()">Start my 14-day free trial →</button>
+      <div class="cta-sub" id="cta-sub"></div>
+      <div class="cta-help" id="cta-help"></div>
 
       <div class="secure-row">
         <svg width="11" height="13" viewBox="0 0 11 13" fill="none"><path d="M5.5 0L0 2v4c0 3.3 2.3 6.4 5.5 7C8.7 12.4 11 9.3 11 6V2L5.5 0z" fill="#8B8A98"/></svg>
-        <span class="secure-text">Payments secured by Stripe. We never store your card details.</span>
+        <span class="secure-text">Payments are processed by Stripe. Your card details go directly to Stripe. GhostCoach never sees or stores your card number.</span>
       </div>
     </div>
 
@@ -466,10 +470,10 @@ function selectPlan(plan){
   const whyBox = document.querySelector('.why-box');
   if(whyBox) whyBox.style.display = (plan === 'lifetime') ? 'none' : '';
   const cta = document.getElementById('cta-btn');
-  if(cta) cta.textContent = (plan === 'lifetime') ? 'Pay $499 — get lifetime access →' : 'Start my 14-day trial →';
+  if(cta) cta.textContent = (plan === 'lifetime') ? 'Pay US$499 — get lifetime access →' : 'Start my 14-day free trial →';
 
   let label;
-  if(plan === 'lifetime') label = 'Lifetime · Operator features for life';
+  if(plan === 'lifetime') label = 'Lifetime · Operator plan, for as long as GhostCoach is offered';
   else if(plan === 'operator') label = 'Operator plan · 14-day trial';
   else label = 'Builder plan · 14-day trial';
   document.getElementById('profile-plan-label').textContent = label;
@@ -480,39 +484,75 @@ function selectPlan(plan){
 // ── Price disclosure + consent ───────────────────────────────
 // TERMS_VERSION must match the "Last updated" date on /terms/ — change it whenever the Terms change.
 const TERMS_VERSION = '2026-11-18';
-function chargeDateText(){
-  const d = new Date(Date.now() + 14 * 24 * 60 * 60 * 1000);
-  return d.toLocaleDateString('en-GB', { day: 'numeric', month: 'long', year: 'numeric' });
+// Countries where the 14-day withdrawal right applies (EU, EEA, UK): only they see the withdrawal tick box.
+const WITHDRAWAL_COUNTRIES = ['Austria','Belgium','Bulgaria','Croatia','Cyprus','Czech Republic','Czechia','Denmark','Estonia','Finland','France','Germany','Greece','Hungary','Ireland','Italy','Latvia','Lithuania','Luxembourg','Malta','Netherlands','Poland','Portugal','Romania','Slovakia','Slovenia','Spain','Sweden','Iceland','Liechtenstein','Norway','United Kingdom'];
+function withdrawalApplies(){
+  const c = document.getElementById('p-country');
+  // Until a country is chosen, show the box (safe default).
+  return !c || !c.value || WITHDRAWAL_COUNTRIES.indexOf(c.value) !== -1;
 }
+function trialEndParts(){
+  const d = new Date(Date.now() + 14 * 24 * 60 * 60 * 1000);
+  const date = d.toLocaleDateString('en-GB', { day: 'numeric', month: 'long', year: 'numeric' });
+  const time = d.toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' });
+  const off = -d.getTimezoneOffset();
+  const sign = off >= 0 ? '+' : '-';
+  const hh = String(Math.floor(Math.abs(off) / 60)).padStart(2, '0');
+  const mm = String(Math.abs(off) % 60).padStart(2, '0');
+  const utc = 'UTC' + sign + hh + (mm !== '00' ? ':' + mm : '');
+  return { date: date, time: time, utc: utc };
+}
+function chargeDateText(){ return trialEndParts().date; }
 function buildDisclosure(){
   const DISCLOSE_PRICE = { builder: 79, operator: 99 };
   const plan = currentPlan;
-  const date = chargeDateText();
+  const t = trialEndParts();
   if (plan === 'lifetime') {
     return {
-      text: 'US$499 one-time, charged now. No monthly fee. 30-day money-back guarantee. Access for as long as GhostCoach operates.',
+      text: [
+        'Pay US$499 once, today. No free trial and no monthly fee.',
+        'Lifetime means access to the Operator plan for as long as GhostCoach is offered as a service.',
+        '30-day money-back guarantee: contact us via getghostcoach.com/contact/ within 30 days of payment and we refund the full US$499.'
+      ].join('\n'),
       price: 'US$499 one-time', date: 'today'
     };
   }
-  const price = 'US$' + DISCLOSE_PRICE[plan] + '/month';
+  const amount = 'US$' + DISCLOSE_PRICE[plan];
   const name = plan === 'operator' ? 'Operator' : 'Builder';
   if (isReturning) {
     return {
-      text: 'Your ' + name + ' plan restarts today. You pay ' + price.replace('/month', '') + ' now, then ' + price +
-            ', renewing monthly until you cancel. Cancel in Account \u2192 Plan & billing.',
-      price: price, date: 'today'
+      text: [
+        'Your ' + name + ' plan restarts today. You pay ' + amount + ' now, then ' + amount + ' per month on the same date until you cancel.',
+        'Cancel online any time in Account \u2192 Plan & billing. After you cancel, your access continues until the end of the period you have paid for.'
+      ].join('\n'),
+      price: amount + '/month', date: 'today'
     };
   }
   return {
-    text: 'After the 14-day trial: ' + price + ', first charged on ' + date + ', renewing monthly until you cancel. ' +
-          'Cancel any time before ' + date + ' and pay nothing. Cancel in Account \u2192 Plan & billing.',
-    price: price, date: date
+    text: [
+      'After the trial: ' + amount + ' per month. First charge on ' + t.date + ', then every month on the same date until you cancel.',
+      'Cancel before ' + t.time + ' (' + t.utc + ') on ' + t.date + ' and you pay nothing.',
+      'Cancel online any time in Account \u2192 Plan & billing. After you cancel, your access continues until the end of the period you have paid for (during the trial, until the trial ends).'
+    ].join('\n'),
+    price: amount + '/month', date: t.date
   };
 }
 function renderDisclosure(){
   const d = buildDisclosure();
+  const t = trialEndParts();
+  const amount = 'US$' + (currentPlan === 'operator' ? 99 : 79);
+  const withdrawal = withdrawalApplies();
+
   const el = document.getElementById('consent-summary');
-  if (el) el.textContent = d.text;
+  if (el) {
+    el.textContent = '';
+    d.text.split('\n').forEach(function (line, i) {
+      const div = document.createElement('div');
+      if (i) div.style.marginTop = '6px';
+      div.textContent = line;
+      el.appendChild(div);
+    });
+  }
   // The ticks belong to the wording shown. If the wording changes (plan switched), ask again.
   const lastDisclosure = el ? (el.dataset.last || '') : '';
   if (lastDisclosure && lastDisclosure !== d.text) {
@@ -520,18 +560,33 @@ function renderDisclosure(){
     document.getElementById('consent-immediate').checked = false;
   }
   if (el) el.dataset.last = d.text;
-  document.querySelectorAll('.js-charge-date').forEach(n => { n.textContent = chargeDateText(); });
+
+  // Withdrawal tick box: only where that right applies (EU, EEA, UK).
+  const immRow = document.getElementById('consent-immediate-row');
+  if (immRow) immRow.style.display = withdrawal ? '' : 'none';
+  if (!withdrawal) document.getElementById('consent-immediate').checked = false;
   const imm = document.getElementById('consent-immediate-text');
   if (imm) imm.textContent = currentPlan === 'lifetime'
-    ? 'I ask for my access to start immediately. I understand that once the service has been fully provided I lose my right of withdrawal, apart from the 30-day money-back guarantee (Terms, sections 9.2 and 9.5).'
-    : 'I ask for my access to start immediately. I understand that once the service has been fully provided I lose my right of withdrawal (Terms, section 9.2).';
+    ? 'I want my access to start now. I understand that once GhostCoach has fully provided the service, I lose my legal right to withdraw within 14 days. My 30-day money-back guarantee still applies (Terms, sections 9.2 and 9.5). *'
+    : 'I want my access to start now. I understand that once GhostCoach has fully provided the service, I lose my legal right to withdraw within 14 days (Terms, section 9.2). *';
+
+  // Trial banner and "why" box (new customers only; returning copy is set by applyReturningCopy)
+  if (currentPlan !== 'lifetime' && !isReturning) {
+    const note = document.getElementById('trial-note-text');
+    if (note) note.textContent = 'Your free trial runs until ' + t.date + '. We charge ' + amount + ' on that date unless you cancel first.';
+    const why = document.getElementById('why-text-dyn');
+    if (why) why.textContent = 'Why we ask for your card: so your plan continues without a gap when the trial ends. You are not charged before ' + t.date + '.';
+  }
+  // Line under the button
+  const sub = document.getElementById('cta-sub');
+  if (sub) sub.textContent = (currentPlan === 'lifetime' || isReturning) ? '' : 'Then ' + amount + '/month from ' + t.date + '.';
   // validateCard needs the card field, which is created later in the page: skip on first load.
   try { validateCard(); } catch (e) { /* card field not ready yet */ }
 }
 
 // ── Returning customer (subscription ended, restarting) ──────
 // No free trial the second time: the card is charged today. The page must say so.
-const RETURN_PRICE = { builder: '$79', operator: '$99' };
+const RETURN_PRICE = { builder: 'US$79', operator: 'US$99' };
 function applyReturningCopy(plan){
   if (plan === 'lifetime') { applyReturningLifetimeCopy(); return; }
   const price = RETURN_PRICE[plan] || RETURN_PRICE.builder;
@@ -565,13 +620,13 @@ function applyReturningLifetimeCopy(){
     strong.textContent = 'Welcome back.';
     trialNote.appendChild(strong);
     trialNote.appendChild(document.createTextNode(
-      ' Lifetime is a one-time payment of $499, with no monthly fee. Your card is charged today.'
+      ' Lifetime is a one-time payment of US$499, with no monthly fee. Your card is charged today.'
     ));
   }
   const whyBox = document.querySelector('.why-box');
   if (whyBox) whyBox.style.display = 'none';
   const cta = document.getElementById('cta-btn');
-  if (cta) cta.textContent = 'Pay $499 \u2014 get lifetime access \u2192';
+  if (cta) cta.textContent = 'Pay US$499 \u2014 get lifetime access \u2192';
   const step3 = document.getElementById('step3-label');
   if (step3) step3.textContent = 'Restart plan';
 }
@@ -611,8 +666,16 @@ function validateCard(){
   const btn = document.getElementById('cta-btn');
   const firstname = document.getElementById('p-firstname').value.trim();
   const country = document.getElementById('p-country').value;
-  const consentsOk = document.getElementById('consent-terms').checked && document.getElementById('consent-immediate').checked;
+  const needImmediate = withdrawalApplies();
+  const consentsOk = document.getElementById('consent-terms').checked &&
+    (!needImmediate || document.getElementById('consent-immediate').checked);
   btn.disabled = !(cardComplete && firstname && country && consentsOk);
+  const help = document.getElementById('cta-help');
+  if (help) {
+    help.style.display = consentsOk ? 'none' : 'block';
+    help.textContent = needImmediate ? 'Tick both boxes to start your trial.' : 'Tick the box to start your trial.';
+    if (currentPlan === 'lifetime') help.textContent = needImmediate ? 'Tick both boxes to buy lifetime access.' : 'Tick the box to buy lifetime access.';
+  }
 }
 
 // ── Login check before taking a payment ───────────────────────
@@ -714,7 +777,7 @@ async function handleStart(){
     const consentText = [
       disclosure.text,
       document.getElementById('consent-terms-text').textContent.trim(),
-      document.getElementById('consent-immediate-text').textContent.trim()
+      withdrawalApplies() ? document.getElementById('consent-immediate-text').textContent.trim() : '(Withdrawal tick box not shown: buyer country outside EU, EEA and UK.)'
     ].join('\n');
     const callSetup = async (payload, accessToken) => {
       const res = await fetch(`${GC.SUPABASE_URL}/functions/v1/stripe-setup`, {
@@ -731,7 +794,7 @@ async function handleStart(){
       plan: currentPlan,
       consent: {
         accepted: true,
-        immediate_performance: document.getElementById('consent-immediate').checked,
+        immediate_performance: withdrawalApplies() && document.getElementById('consent-immediate').checked,
         terms_version: TERMS_VERSION,
         disclosure_text: consentText,
         price_display: disclosure.price,
