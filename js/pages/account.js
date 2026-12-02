@@ -277,6 +277,9 @@
   document.getElementById('gc-plan-pill').textContent = PLAN_LABELS[plan] || 'Builder';
   // An ended subscription has nothing left to upgrade, downgrade or cancel.
   const isEnded = ['canceled', 'cancelled', 'incomplete', 'incomplete_expired'].includes(status);
+  // During the free trial a cancellation means nothing is ever charged: say so.
+  const isTrialNow = status === 'trialing' || status === 'trial';
+  const accessEndsText = (d) => 'Your access continues until ' + d + '.' + (isTrialNow ? " You won't be charged." : '');
   let statusText = status;
   if (isEnded) statusText = status.startsWith('incomplete') ? 'Payment not completed' : 'Subscription ended';
   else if (subscription.cancel_at_period_end) statusText = 'Cancels at period end';
@@ -332,7 +335,7 @@
   if (!isEnded && subscription.cancel_at_period_end) {
     const note = document.getElementById('gc-scheduled-notice');
     if (note) {
-      note.textContent = 'Your subscription ends ' + fmtDate(periodEnd) + '. Access continues until then.';
+      note.textContent = accessEndsText(fmtDate(periodEnd));
       note.style.display = 'block';
     }
   }
@@ -428,7 +431,7 @@
       const res = await postPlan('cancel', { stripe_subscription_id: subscription.stripe_sub_id });
       if (!res.ok) throw new Error();
       const dateStr = fmtDate(periodEnd);
-      showBanner('Your subscription ends ' + dateStr + '. Access continues until then.', 'success');
+      showBanner(accessEndsText(dateStr), 'success');
       document.getElementById('gc-plan-status').textContent = 'Cancels at period end';
       const wb = document.getElementById('gc-winback');
       if (wb) {
@@ -459,6 +462,10 @@
   if (cancelBtn) cancelBtn.addEventListener('click', () => {
     // Fill the real period-end date into the modal (passed in, never hardcoded).
     if (cancelModalDate && periodEnd) cancelModalDate.textContent = fmtDate(periodEnd);
+    const cancelModalNote = document.getElementById('gc-cancel-modal-note');
+    if (cancelModalNote) cancelModalNote.textContent = isTrialNow
+      ? "You won't be charged. Nothing happens today."
+      : "After that date your subscription ends and you won't be charged again. Nothing happens today.";
     if (cancelModal) cancelModal.style.display = 'flex';
   });
   if (cancelModalKeep) cancelModalKeep.addEventListener('click', closeCancelModal);
