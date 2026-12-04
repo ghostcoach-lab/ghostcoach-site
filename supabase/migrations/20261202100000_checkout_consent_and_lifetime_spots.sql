@@ -20,8 +20,12 @@ create table public.checkout_consents (
   currency text,
   trial_end timestamptz,
   copy_hash text,
+  tax_cents integer,
+  total_cents integer,
+  billing_country text,
+  vat_id_given boolean,
   setup_intent_id text,
-  payment_intent_id text
+  invoice_id text
 );
 
 create index checkout_consents_user_idx on public.checkout_consents (user_id, accepted_at);

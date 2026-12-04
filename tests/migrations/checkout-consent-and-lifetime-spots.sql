@@ -75,8 +75,8 @@ end;
 $$;
 
 -- Consent rows survive account erasure with user_id nulled.
-insert into public.checkout_consents (user_id, flow, plan, terms_version, disclosure_text, immediate_performance)
-values ('00000000-0000-0000-0000-000000000004', 'trial', 'builder', '2026-11-18', 'text', true);
+insert into public.checkout_consents (user_id, flow, plan, terms_version, disclosure_text, immediate_performance, price_cents, currency, trial_end, copy_hash, tax_cents, total_cents, billing_country, vat_id_given, setup_intent_id, invoice_id)
+values ('00000000-0000-0000-0000-000000000004', 'trial', 'builder', '2026-11-18', 'text', true, 7900, 'usd', now(), 'abc', 1659, 9559, 'NL', false, 'seti_1', 'in_1');
 delete from auth.users where id = '00000000-0000-0000-0000-000000000004';
 do $$
 declare n integer;

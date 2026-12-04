@@ -33,3 +33,12 @@ Status today: the code does **not** collect VAT or sales tax. Customers pay the 
 - Optional VAT number field for EU/UK businesses.
 - Lifetime: Stripe's automatic tax does not work on a plain one-time payment, so Lifetime moves to a one-time Invoice (same card flow, 3D Secure still works).
 - Copy: prices shown as "excl. VAT" only if decision 1 is exclusive.
+
+## Decisions recorded (4 Dec 2026)
+- Tax is added on top of prices; the customer sees the total including tax before paying (page shows "US$79/month + US$16.59 tax = US$95.59/month").
+- EU consumers: charge 21% Dutch VAT now (EU small-business rule, under EUR 10,000 per year of sales to other EU countries), and register for OSS before reaching that limit. In Stripe, look for the question about the EUR 10,000 threshold and answer Yes (Stripe then applies your home-country rate and tracks your total EU sales against EUR 10,000).
+- UK: register for UK VAT before selling to UK consumers. Until then keep the UK out of ad targeting.
+- Norway, Iceland, Liechtenstein: none yet. US: check state by state with Stripe's Thresholds monitor.
+
+## Turning tax on in the code (PR stripe-tax-automatic)
+The function only talks to Stripe Tax when the secret `STRIPE_TAX_ENABLED` is `true`. Order: (1) registrations added in Stripe, (2) new tax-exclusive prices created and `STRIPE_PRICE_BUILDER` / `STRIPE_PRICE_OPERATOR` replaced, (3) test with the test plan, (4) set `STRIPE_TAX_ENABLED=true`. Until then the page keeps "+ VAT if applicable" and no tax is charged.
