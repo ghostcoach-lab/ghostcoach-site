@@ -20,7 +20,7 @@ const lifetimeConsent = { ...consent, disclosure_text: "Pay US$499 once, today. 
 const billing = { country: "Netherlands", postal_code: "" };
 const inFourteenDays = () => Math.floor(Date.now() / 1000) + 14 * 86400;
 
-function setup(over: { user?: Record<string, unknown> | null; claim?: boolean; si?: Record<string, unknown>; inv?: Record<string, unknown>; finalInv?: Record<string, unknown>; sub?: Record<string, unknown>; tax?: boolean; calcError?: boolean; calc?: { amount_total: number; tax_amount_exclusive: number }; vies?: "valid" | "invalid" | "unavailable" | "throws" } = {}) {
+function setup(over: { user?: Record<string, unknown> | null; claim?: boolean; si?: Record<string, unknown>; inv?: Record<string, unknown>; finalInv?: Record<string, unknown>; sub?: Record<string, unknown>; tax?: boolean; calcError?: boolean; calc?: { amount_total: number; tax_amount_exclusive: number }; vies?: "valid" | "invalid" | "unavailable" | "throws"; card?: { country: string | null; brand: string | null } | null | "throws" } = {}) {
   const calls: Record<string, unknown[][]> = {};
   const rec = (name: string, ...args: unknown[]) => { (calls[name] ??= []).push(args); };
   const user = over.user === null ? null : { email: "a@b.co", plan: "builder", stripe_customer_id: null, status: "pending", ...over.user };
@@ -41,6 +41,12 @@ function setup(over: { user?: Record<string, unknown> | null; claim?: boolean; s
       return { status: over.vies ?? "valid", name: "ACME GMBH", address: "HAUPTSTR 1, BERLIN" };
     },
     saveBillingProfile: async (row) => rec("saveBillingProfile", row),
+    lookupCard: async (src) => {
+      rec("lookupCard", src);
+      if (over.card === "throws") throw new Error("stripe down");
+      return over.card === undefined ? { country: "NL", brand: "visa" } : over.card;
+    },
+    saveCardEvidence: async (...a) => rec("saveCardEvidence", ...a),
     stripe: {
       clearTaxIds: async (id) => rec("clearTaxIds", id),
       createCustomer: async (p, k) => { rec("createCustomer", p, k); return { id: "cus_1" }; },
@@ -377,9 +383,12 @@ test("countries: every option on /payment/ has a code; helpers", () => {
 });
 
 test("parseBilling", () => {
-  assert.deepEqual(parseBilling({ country: "Netherlands" }), { customer_type: "individual", country_name: "Netherlands", country: "NL", postal_code: null, vat_id: null, legal_name: null, address_line1: null, city: null });
+  assert.deepEqual(parseBilling({ country: "Netherlands" }), { customer_type: "individual", country_name: "Netherlands", country: "NL", postal_code: null, state: null, vat_id: null, legal_name: null, address_line1: null, city: null });
   assert.equal(parseBilling({ country: "United States" }), null);
-  assert.equal(parseBilling({ country: "United States", postal_code: "10001" })!.country, "US");
+  assert.equal(parseBilling({ country: "United States", postal_code: "10001" }), null, "the US needs a state as well as a ZIP");
+  assert.equal(parseBilling({ country: "United States", postal_code: "10001", state: "ZZ" }), null);
+  assert.equal(parseBilling({ country: "United States", postal_code: "10001", state: "ny" })!.state, "NY");
+  assert.equal(parseBilling({ country: "Germany", postal_code: "10115", state: "NY" })!.state, null, "state only counts for the US");
   assert.equal(parseBilling({ country: "Canada", postal_code: "<b>" }), null);
   assert.equal(parseBilling({ customer_type: "business", legal_name: "A GmbH", address_line1: "Str 1", city: "Berlin", postal_code: "10115", country: "Germany", vat_id: "x" }), null);
   assert.equal(parseBilling(null), null);
@@ -599,4 +608,72 @@ test("the payment page shows the total including tax from one calculation, for a
   assert.ok(!/function billingKey\(\)\{[^}]*currentPlan/.test(html), "billingKey must not depend on the plan");
   assert.match(html, /'incl\. ' \+ moneyFromCents\(t\.tax_cents, plan\) \+ ' tax'/);
   assert.match(html, /const ctaMoney = /);
+});
+
+const usBilling = { country: "United States", state: "ny", postal_code: "10001" };
+
+test("US buyer: state and ZIP go to Stripe Tax, the Stripe customer, the consent record and the billing profile", async () => {
+  const t = setup({ tax: true, calc: taxed });
+  assert.equal((await t.call({ action: "tax_preview", plan: "builder", billing: { country: "United States", postal_code: "10001" } })).status, 400, "state is required");
+  await t.call({ action: "tax_preview", plan: "builder", billing: usBilling });
+  const sent = t.calls.createTaxCalculation[0][0] as Record<string, any>;
+  assert.deepEqual(sent.customer_details.address, { country: "US", postal_code: "10001", state: "NY" });
+
+  const withTotal = { ...consent, disclosure_text: "US$79/month + US$16.59 tax = US$95.59/month, charged automatically." };
+  const res = await t.call({ action: "prepare", billing: usBilling, plan: "builder", consent: withTotal, trial_end: inFourteenDays() });
+  assert.equal(res.status, 200);
+  const upd = t.calls.updateCustomer[0][1] as Record<string, any>;
+  assert.equal(upd.address.state, "NY");
+  assert.equal(upd.address.postal_code, "10001");
+  const row = t.calls.recordConsent[0][0] as Record<string, any>;
+  assert.equal(row.billing_country, "US");
+  assert.equal(row.billing_state, "NY");
+  assert.equal(row.billing_postal_code, "10001");
+  const profile = t.calls.saveBillingProfile[0][0] as Record<string, any>;
+  assert.equal(profile.state, "NY");
+  assert.equal(profile.postal_code, "10001");
+});
+
+test("card country is saved after a trial or restart is confirmed", async () => {
+  const si = { metadata: { supabase_user_id: USER, plan: "builder", consent_id: "consent-1", trial_end: "1798000000" } };
+  const t = setup({ si, card: { country: "DE", brand: "mastercard" } });
+  assert.equal((await t.call({ action: "confirm", plan: "builder", intent_id: "seti_1" })).status, 200);
+  assert.deepEqual(t.calls.lookupCard[0], [{ payment_method: "pm_1" }]);
+  assert.deepEqual(t.calls.saveCardEvidence[0], [USER, "consent-1", { country: "DE", brand: "mastercard" }]);
+
+  const r = setup({ user: { status: "canceled" }, si: { metadata: { supabase_user_id: USER, plan: "builder", consent_id: "consent-2" } }, sub: { status: "active" }, card: { country: "NL", brand: "visa" } });
+  assert.equal((await r.call({ action: "confirm", plan: "builder", intent_id: "seti_1" })).status, 200);
+  assert.deepEqual(r.calls.saveCardEvidence[0].slice(0, 2), [USER, "consent-2"]);
+});
+
+test("card country is saved after a Lifetime payment, read from the payment intent", async () => {
+  const t = setup({ inv: { metadata: { supabase_user_id: USER, plan: "lifetime", consent_id: "consent-9" } }, card: { country: "US", brand: "visa" } });
+  assert.equal((await t.call({ action: "confirm", plan: "lifetime", intent_id: "in_1" })).status, 200);
+  assert.deepEqual(t.calls.lookupCard[0], [{ payment_intent: "pi_1" }]);
+  assert.deepEqual(t.calls.saveCardEvidence[0], [USER, "consent-9", { country: "US", brand: "visa" }]);
+});
+
+test("a failing card lookup never blocks the sale; no card details means nothing saved", async () => {
+  const si = { metadata: { supabase_user_id: USER, plan: "builder", consent_id: "consent-1", trial_end: "1798000000" } };
+  const t = setup({ si, card: "throws" });
+  const res = await t.call({ action: "confirm", plan: "builder", intent_id: "seti_1" });
+  assert.equal(res.status, 200);
+  assert.ok(t.calls.createSubscription, "the trial still starts");
+  assert.equal(t.calls.saveCardEvidence, undefined);
+
+  const n = setup({ si, card: null });
+  assert.equal((await n.call({ action: "confirm", plan: "builder", intent_id: "seti_1" })).status, 200);
+  assert.equal(n.calls.saveCardEvidence, undefined);
+});
+
+test("the payment page asks for a US state, and the options match the server's list", async () => {
+  const html = readFileSync(new URL("../../payment/index.html", import.meta.url), "utf8");
+  const { US_STATES } = await import("../../supabase/functions/stripe-setup/countries.ts");
+  const sel = html.match(/<select id="p-state"[^>]*>([\s\S]*?)<\/select>/);
+  assert.ok(sel, "payment page has no state select");
+  const options = [...sel![1].matchAll(/<option value="([A-Z]{2})">([^<]+)<\/option>/g)].map((m) => [m[1], m[2]]);
+  assert.deepEqual(Object.fromEntries(options), US_STATES);
+  assert.match(html, /state: document\.getElementById\('p-country'\)\.value === 'United States'/);
+  assert.match(html, /function locationOk\(\)/);
+  assert.match(html, /!countryBlocked\(\) && locationOk\(\)/);
 });
