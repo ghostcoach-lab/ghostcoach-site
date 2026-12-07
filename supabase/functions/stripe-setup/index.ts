@@ -109,8 +109,16 @@ const handler = createStripeSetupHandler({
       for (const t of existing.data) await stripe.customers.deleteTaxId(id, t.id);
     },
     createTaxCalculation: async (p) => {
-      const c = await stripe.tax.calculations.create(p as never);
-      return { id: c.id, amount_total: c.amount_total, tax_amount_exclusive: c.tax_amount_exclusive };
+      // deno-lint-ignore no-explicit-any
+      const c = await stripe.tax.calculations.create(p as never) as any;
+      return {
+        id: c.id,
+        amount_total: c.amount_total,
+        tax_amount_exclusive: c.tax_amount_exclusive,
+        line_items: (c.line_items?.data ?? []).map((l: { reference?: string | null; amount: number; amount_tax: number }) => ({
+          reference: l.reference ?? null, amount: l.amount, amount_tax: l.amount_tax,
+        })),
+      };
     },
     createInvoice: (p, key) => stripe.invoices.create(p as never, { idempotencyKey: key }),
     createInvoiceItem: async (p, key) => { await stripe.invoiceItems.create(p as never, { idempotencyKey: key }); },

@@ -48,7 +48,11 @@ function setup(over: { user?: Record<string, unknown> | null; claim?: boolean; s
       retrieveSetupIntent: async () => ({ id: "seti_1", status: "succeeded", customer: "cus_1", payment_method: "pm_1", metadata: { supabase_user_id: USER, plan: "builder" }, ...over.si }) as never,
       updateCustomer: async (id, p) => rec("updateCustomer", id, p),
       createTaxId: async (...a) => rec("createTaxId", ...a),
-      createTaxCalculation: async (p) => { rec("createTaxCalculation", p); if (over.calcError) throw Object.assign(new Error("bad address"), { code: "customer_tax_location_invalid" }); return { id: "taxcalc_1", ...(over.calc ?? { amount_total: 7900, tax_amount_exclusive: 0 }) }; },
+      createTaxCalculation: async (p) => { rec("createTaxCalculation", p); if (over.calcError) throw Object.assign(new Error("bad address"), { code: "customer_tax_location_invalid" }); const c = over.calc ?? { amount_total: 7900, tax_amount_exclusive: 0 };
+        // Like Stripe: one tax amount per line. The rate is worked out from the builder example the test gives (1659 on 7900 = 21%).
+        const rate = c.tax_amount_exclusive / (c.amount_total - c.tax_amount_exclusive);
+        const items = (p as { line_items: { amount: number; reference: string }[] }).line_items;
+        return { id: "taxcalc_1", ...c, line_items: items.map((l) => ({ reference: l.reference, amount: l.amount, amount_tax: Math.round(l.amount * rate) })) }; },
       createInvoice: async (p, k) => { rec("createInvoice", p, k); return { id: "in_1" }; },
       createInvoiceItem: async (p, k) => rec("createInvoiceItem", p, k),
       finalizeInvoice: async (id) => { rec("finalizeInvoice", id); return { id: "in_1", status: "open", customer: "cus_1", metadata: null, total: 49900, tax: 0, automatic_tax_status: "complete", payment_intent_id: "pi_1", payment_intent_client_secret: "pi_1_secret", ...over.finalInv } as never; },
@@ -274,10 +278,19 @@ const taxed = { amount_total: 9559, tax_amount_exclusive: 1659 };
 
 test("tax_preview: disabled returns the plain price; enabled returns Stripe's tax and total", async () => {
   let body = await (await setup().call({ action: "tax_preview", plan: "builder", billing })).json();
-  assert.deepEqual(body, { enabled: false, tax_cents: 0, total_cents: 7900, currency: "usd", vat_check: { status: "none", message: null } });
+  assert.deepEqual(body, {
+    enabled: false, tax_cents: 0, total_cents: 7900, currency: "usd", vat_check: { status: "none", message: null },
+    plans: { builder: { tax_cents: 0, total_cents: 7900 }, operator: { tax_cents: 0, total_cents: 9900 }, lifetime: { tax_cents: 0, total_cents: 49900 } },
+  });
   const t = setup({ tax: true, calc: taxed });
   body = await (await t.call({ action: "tax_preview", plan: "builder", billing: { country: "Netherlands", postal_code: "3962EA" } })).json();
-  assert.deepEqual(body, { enabled: true, tax_cents: 1659, total_cents: 9559, currency: "usd", vat_check: { status: "none", message: null } });
+  assert.deepEqual(body, {
+    enabled: true, tax_cents: 1659, total_cents: 9559, currency: "usd", vat_check: { status: "none", message: null },
+    // The same single Stripe calculation gives the total including 21% for all three plans.
+    plans: { builder: { tax_cents: 1659, total_cents: 9559 }, operator: { tax_cents: 2079, total_cents: 11979 }, lifetime: { tax_cents: 10479, total_cents: 60379 } },
+  });
+  assert.equal(t.calls.createTaxCalculation.length, 1, "Stripe is asked once, not once per plan");
+  assert.deepEqual((t.calls.createTaxCalculation[0][0] as Record<string, any>).line_items.map((l: any) => [l.reference, l.amount]), [["builder", 7900], ["operator", 9900], ["lifetime", 49900]]);
   const sent = t.calls.createTaxCalculation[0][0] as Record<string, any>;
   assert.equal(sent.line_items[0].amount, 7900);
   assert.equal(sent.line_items[0].tax_behavior, "exclusive");
@@ -553,4 +566,37 @@ test("the payment page asks for individual or business and sends the business fi
   // The VAT number is only offered to businesses.
   assert.match(html, /const showVat = biz && VAT_COUNTRIES/);
   assert.ok(!html.includes("VAT number (optional, for businesses)"));
+});
+
+test("tax_preview: the requested plan's tax and total match what the page will show for it; zero tax for a verified business", async () => {
+  const t = setup({ tax: true, calc: taxed });
+  const op = await (await t.call({ action: "tax_preview", plan: "operator", billing })).json();
+  assert.equal(op.tax_cents, 2079);
+  assert.equal(op.total_cents, 11979);
+  assert.deepEqual(op.plans.operator, { tax_cents: 2079, total_cents: 11979 });
+  const life = await (await t.call({ action: "tax_preview", plan: "lifetime", billing })).json();
+  assert.equal(life.total_cents, 60379);
+
+  const z = setup({ tax: true, calc: zeroTax, vies: "valid" });
+  const body = await (await z.call({ action: "tax_preview", plan: "builder", billing: deBusiness })).json();
+  assert.deepEqual(body.plans, { builder: { tax_cents: 0, total_cents: 7900 }, operator: { tax_cents: 0, total_cents: 9900 }, lifetime: { tax_cents: 0, total_cents: 49900 } });
+});
+
+test("prepare accepts the Operator and Lifetime totals from the same calculation", async () => {
+  const t = setup({ tax: true, calc: taxed });
+  const text = { ...consent, disclosure_text: "US$99/month + US$20.79 tax = US$119.79/month, charged automatically." };
+  const res = await t.call({ action: "prepare", billing, plan: "operator", consent: text, trial_end: inFourteenDays() });
+  assert.equal(res.status, 200);
+  assert.equal((t.calls.recordConsent[0][0] as Record<string, any>).total_cents, 11979);
+});
+
+test("the payment page shows the total including tax from one calculation, for all plans, in the tiles and on the button", () => {
+  const html = readFileSync(new URL("../../payment/index.html", import.meta.url), "utf8");
+  assert.match(html, /function taxForPlan\(plan\)/);
+  assert.match(html, /TAX\.plans\[plan\]/);
+  // Switching plan must not ask Stripe again: the plan is not part of the cache key.
+  assert.match(html, /function billingKey\(\)\{ const b = billingInput\(\); return b\.customer_type/);
+  assert.ok(!/function billingKey\(\)\{[^}]*currentPlan/.test(html), "billingKey must not depend on the plan");
+  assert.match(html, /'incl\. ' \+ moneyFromCents\(t\.tax_cents, plan\) \+ ' tax'/);
+  assert.match(html, /const ctaMoney = /);
 });

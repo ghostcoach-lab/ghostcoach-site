@@ -534,7 +534,8 @@ function billingInput(){
   };
 }
 // Only what changes the tax result: typing a street name must not ask Stripe again.
-function billingKey(){ const b = billingInput(); return currentPlan + '|' + b.customer_type + '|' + b.country + '|' + b.postal_code + '|' + b.vat_id; }
+// The plan is not part of the key: one Stripe calculation covers all three plans.
+function billingKey(){ const b = billingInput(); return b.customer_type + '|' + b.country + '|' + b.postal_code + '|' + b.vat_id; }
 function taxNeedsPostal(country){ return country === 'United States' || country === 'Canada' || isBusiness(); }
 function businessFieldsOk(){
   if (!isBusiness()) return true;
@@ -557,8 +558,13 @@ function taxIsReady(){
   if (!b.country || (taxNeedsPostal(b.country) && !b.postal_code)) return false;
   return !!(TAX && TAX.key === billingKey());
 }
+// Tax and total for one plan from the single calculation: { tax_cents, total_cents } or null.
+function taxForPlan(plan){
+  if (!(QUOTE && QUOTE.tax_enabled && TAX && TAX.key === billingKey() && TAX.enabled && TAX.plans)) return null;
+  return TAX.plans[plan] || null;
+}
 function currentTax(){
-  return (QUOTE && QUOTE.tax_enabled && TAX && TAX.key === billingKey() && TAX.enabled) ? TAX : null;
+  return taxForPlan(currentPlan);
 }
 function onBillingChange(){
   const country = document.getElementById('p-country').value;
@@ -581,7 +587,8 @@ function onBillingChange(){
   renderDisclosure();
   if (countryBlocked()) { TAX = null; return; }
   if (QUOTE && QUOTE.tax_enabled && country && (!taxNeedsPostal(country) || document.getElementById('p-postal').value.trim())) {
-    taxTimer = setTimeout(loadTax, 600);
+    clearTimeout(taxTimer);   // renderDisclosure may already have scheduled one: keep a single request
+    taxTimer = setTimeout(function () { taxTimer = null; loadTax(); }, 600);
   }
 }
 async function loadTax(){
@@ -712,15 +719,31 @@ function renderDisclosure(){
 
   // Button label and plan tiles use the live price as well.
   const cta = document.getElementById('cta-btn');
+  // The button shows what will actually be charged today: the total including tax once it is known.
+  const ctaTax = taxForPlan(currentPlan);
+  const ctaMoney = (ctaTax && ctaTax.tax_cents > 0) ? moneyFromCents(ctaTax.total_cents, currentPlan) : moneyText(currentPlan);
   if (cta && currentPlan === 'lifetime' && !cta.dataset.busy) {
-    cta.textContent = 'Pay ' + moneyText('lifetime') + ' — get lifetime access →';
+    cta.textContent = 'Pay ' + ctaMoney + ' — get lifetime access →';
   } else if (cta && isReturning && currentPlan !== 'lifetime' && !cta.dataset.busy) {
-    cta.textContent = 'Restart my plan — pay ' + moneyText(currentPlan) + ' →';
+    cta.textContent = 'Restart my plan — pay ' + ctaMoney + ' →';
   }
   document.querySelectorAll('[data-price-plan]').forEach(function (el) {
     const plan = el.getAttribute('data-price-plan');
     const m = moneyText(plan);
-    if (m) el.textContent = plan === 'lifetime' ? m + ' once' : m + ' / month';
+    if (!m) return;
+    const per = plan === 'lifetime' ? ' once' : ' / month';
+    const t = taxForPlan(plan);
+    el.textContent = '';
+    if (t && t.tax_cents > 0) {
+      // The total including tax is the price the customer will pay; the base price and tax are underneath.
+      el.appendChild(document.createTextNode(moneyFromCents(t.total_cents, plan) + per));
+      const note = document.createElement('span');
+      note.style.cssText = 'display:block;font-size:11px;font-weight:400;opacity:.85;';
+      note.textContent = 'incl. ' + moneyFromCents(t.tax_cents, plan) + ' tax';
+      el.appendChild(note);
+    } else {
+      el.appendChild(document.createTextNode(m + per));
+    }
   });
   // Plan switched: the tax amount depends on the price, so ask Stripe again.
   if (QUOTE && QUOTE.tax_enabled && !(TAX && TAX.key === billingKey()) && billingInput().country && !taxTimer) {
