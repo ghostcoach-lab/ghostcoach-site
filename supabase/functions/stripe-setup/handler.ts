@@ -7,7 +7,7 @@
 // All outside systems are injected so tests can run without Stripe or Supabase.
 
 import type { StripeSetupConfig } from "./config.ts";
-import { countryCode, vatIdType, vatPrefix } from "./countries.ts";
+import { countryCode, US_STATES, vatIdType, vatPrefix } from "./countries.ts";
 
 export type Plan = "builder" | "operator" | "lifetime";
 const PLANS: Plan[] = ["builder", "operator", "lifetime"];
@@ -48,6 +48,9 @@ export interface StripeSetupDeps {
   // Asks the EU VIES service whether a VAT number exists. Must not throw for "service down": return status "unavailable".
   checkVies(prefix: string, number: string): Promise<ViesResult>;
   saveBillingProfile(row: Record<string, unknown>): Promise<void>;
+  // Country of the card that paid, read from Stripe. Returns null if Stripe has no card details.
+  lookupCard(source: { payment_method?: string | null; payment_intent?: string | null }): Promise<{ country: string | null; brand: string | null } | null>;
+  saveCardEvidence(userId: string, consentId: string | null, card: { country: string | null; brand: string | null }): Promise<void>;
   stripe: {
     createCustomer(params: Record<string, unknown>, idempotencyKey: string): Promise<{ id: string }>;
     createSetupIntent(params: Record<string, unknown>, idempotencyKey: string): Promise<{ id: string; client_secret: string | null }>;
@@ -189,6 +192,7 @@ export interface Billing {
   country_name: string;
   country: string;
   postal_code: string | null;
+  state: string | null; // US only: two-letter code
   vat_id: string | null;
   legal_name: string | null;
   address_line1: string | null;
@@ -202,7 +206,7 @@ const clean = (v: unknown, max: number) => (typeof v === "string" ? v.replace(/\
 
 export function parseBilling(value: unknown): Billing | null {
   const b = value as {
-    customer_type?: unknown; country?: unknown; postal_code?: unknown; vat_id?: unknown;
+    customer_type?: unknown; country?: unknown; postal_code?: unknown; state?: unknown; vat_id?: unknown;
     legal_name?: unknown; address_line1?: unknown; city?: unknown;
   } | null;
   if (!b) return null;
@@ -212,6 +216,13 @@ export function parseBilling(value: unknown): Billing | null {
   const postal = typeof b.postal_code === "string" ? b.postal_code.trim().slice(0, 20) : "";
   if (postal && !/^[\w][\w \-]{1,19}$/.test(postal)) return null;
   if (POSTAL_REQUIRED.includes(country) && !postal) return null;
+  // The US needs the state as well as the ZIP code (state sales tax is worked out by state).
+  let state: string | null = null;
+  if (country === "US") {
+    const st = typeof b.state === "string" ? b.state.trim().toUpperCase() : "";
+    if (!Object.prototype.hasOwnProperty.call(US_STATES, st)) return null;
+    state = st;
+  }
   // A VAT number only counts for a business. An individual never gets 0% VAT.
   const vat = business && typeof b.vat_id === "string" ? b.vat_id.replace(/[\s.-]/g, "").toUpperCase() : "";
   if (vat && !/^[A-Z0-9]{5,20}$/.test(vat)) return null;
@@ -225,7 +236,7 @@ export function parseBilling(value: unknown): Billing | null {
   }
   return {
     customer_type: business ? "business" : "individual",
-    country_name: b.country as string, country, postal_code: postal || null, vat_id: vat || null,
+    country_name: b.country as string, country, postal_code: postal || null, state, vat_id: vat || null,
     legal_name: legal, address_line1: line1, city,
   };
 }
@@ -336,7 +347,11 @@ export function createStripeSetupHandler(deps: StripeSetupDeps) {
           currency: price.currency,
           line_items: included.map((p) => ({ amount: quote.prices[p].amount_cents, reference: p, tax_behavior: "exclusive" })),
           customer_details: {
-            address: { country: billing.country, ...(billing.postal_code ? { postal_code: billing.postal_code } : {}) },
+            address: {
+              country: billing.country,
+              ...(billing.postal_code ? { postal_code: billing.postal_code } : {}),
+              ...(billing.state ? { state: billing.state } : {}),
+            },
             address_source: "billing",
             ...(taxIds(billing, vat) ? { tax_ids: taxIds(billing, vat) } : {}),
           },
@@ -431,6 +446,7 @@ export function createStripeSetupHandler(deps: StripeSetupDeps) {
             address: {
               country: billing.country,
               ...(billing.postal_code ? { postal_code: billing.postal_code } : {}),
+              ...(billing.state ? { state: billing.state } : {}),
               ...(billing.address_line1 ? { line1: billing.address_line1 } : {}),
               ...(billing.city ? { city: billing.city } : {}),
             },
@@ -448,6 +464,7 @@ export function createStripeSetupHandler(deps: StripeSetupDeps) {
             address_line1: billing.address_line1,
             city: billing.city,
             postal_code: billing.postal_code,
+            state: billing.state,
             country: billing.country,
             vat_number: billing.vat_id,
             vies_status: vat.status === "none" ? null : vat.status,
@@ -474,6 +491,8 @@ export function createStripeSetupHandler(deps: StripeSetupDeps) {
             tax_cents: taxInfo.tax_cents,
             total_cents: taxInfo.total_cents,
             billing_country: billing.country,
+            billing_state: billing.state,
+            billing_postal_code: billing.postal_code,
             vat_id_given: Boolean(billing.vat_id),
             customer_type: billing.customer_type,
             vat_status: vat.status === "none" ? null : vat.status,
@@ -547,6 +566,15 @@ export function createStripeSetupHandler(deps: StripeSetupDeps) {
         try { await deps.releaseLifetimeSpot(userId); } catch (e) { log("stripe-setup: release failed", e); }
       }
 
+      // The card's issuing country is a second piece of evidence of where the customer is. It must never
+      // block a sale: if Stripe or the database fails here, the failure is logged and the sale goes on.
+      async function recordCard(consentId: string | undefined, source: { payment_method?: string | null; payment_intent?: string | null }) {
+        try {
+          const card = await deps.lookupCard(source);
+          if (card) await deps.saveCardEvidence(userId, consentId ?? null, card);
+        } catch (e) { log("stripe-setup: card evidence failed", e); }
+      }
+
       // ── confirm ────────────────────────────────────────────────────────────
       async function confirm(): Promise<Response> {
         const intentId = typeof body.intent_id === "string" ? body.intent_id : "";
@@ -565,6 +593,7 @@ export function createStripeSetupHandler(deps: StripeSetupDeps) {
           }
           await deps.confirmLifetimeSpot(userId, inv.payment_intent_id ?? inv.id);
           await deps.updateUser(userId, { plan: "lifetime", status: "active" });
+          await recordCard(inv.metadata?.consent_id, { payment_intent: inv.payment_intent_id });
           return reply({ invoice_id: inv.id, status: "paid", plan: "lifetime" });
         }
 
@@ -579,6 +608,7 @@ export function createStripeSetupHandler(deps: StripeSetupDeps) {
         if (!preparedPlan || preparedPlan !== plan) return reply({ error: "Plan changed during checkout. Please start again." }, 409);
 
         await stripe.setDefaultPaymentMethod(si.customer, si.payment_method);
+        await recordCard(si.metadata?.consent_id, { payment_method: si.payment_method });
 
         if (flow === "restart") {
           const sub = await stripe.createSubscription({

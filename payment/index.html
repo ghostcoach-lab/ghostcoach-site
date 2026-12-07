@@ -224,6 +224,13 @@ nav{position:fixed;top:0;left:0;right:0;z-index:100;background:rgba(15,17,23,0.9
         </select>
       </div>
 
+      <div class="field" id="state-field" style="display:none;">
+        <label>State <span class="req">*</span></label>
+        <select id="p-state" autocomplete="address-level1" onchange="onBillingChange()">
+          <option value="">Select your state</option><option value="AL">Alabama</option><option value="AK">Alaska</option><option value="AZ">Arizona</option><option value="AR">Arkansas</option><option value="CA">California</option><option value="CO">Colorado</option><option value="CT">Connecticut</option><option value="DE">Delaware</option><option value="DC">District of Columbia</option><option value="FL">Florida</option><option value="GA">Georgia</option><option value="HI">Hawaii</option><option value="ID">Idaho</option><option value="IL">Illinois</option><option value="IN">Indiana</option><option value="IA">Iowa</option><option value="KS">Kansas</option><option value="KY">Kentucky</option><option value="LA">Louisiana</option><option value="ME">Maine</option><option value="MD">Maryland</option><option value="MA">Massachusetts</option><option value="MI">Michigan</option><option value="MN">Minnesota</option><option value="MS">Mississippi</option><option value="MO">Missouri</option><option value="MT">Montana</option><option value="NE">Nebraska</option><option value="NV">Nevada</option><option value="NH">New Hampshire</option><option value="NJ">New Jersey</option><option value="NM">New Mexico</option><option value="NY">New York</option><option value="NC">North Carolina</option><option value="ND">North Dakota</option><option value="OH">Ohio</option><option value="OK">Oklahoma</option><option value="OR">Oregon</option><option value="PA">Pennsylvania</option><option value="RI">Rhode Island</option><option value="SC">South Carolina</option><option value="SD">South Dakota</option><option value="TN">Tennessee</option><option value="TX">Texas</option><option value="UT">Utah</option><option value="VT">Vermont</option><option value="VA">Virginia</option><option value="WA">Washington</option><option value="WV">West Virginia</option><option value="WI">Wisconsin</option><option value="WY">Wyoming</option>
+        </select>
+      </div>
+
       <div class="field">
         <label>Postal code <span class="req" id="postal-req" style="display:none;">*</span></label>
         <input type="text" id="p-postal" placeholder="Used to calculate tax" autocomplete="postal-code" maxlength="20" oninput="onBillingChange()">
@@ -527,6 +534,7 @@ function billingInput(){
     customer_type: biz ? 'business' : 'individual',
     country: document.getElementById('p-country').value,
     postal_code: document.getElementById('p-postal').value.trim(),
+    state: document.getElementById('p-country').value === 'United States' ? document.getElementById('p-state').value : '',
     vat_id: biz ? document.getElementById('p-vat').value.trim() : '',
     legal_name: biz ? document.getElementById('p-legal-name').value.trim() : '',
     address_line1: biz ? document.getElementById('p-address').value.trim() : '',
@@ -535,8 +543,17 @@ function billingInput(){
 }
 // Only what changes the tax result: typing a street name must not ask Stripe again.
 // The plan is not part of the key: one Stripe calculation covers all three plans.
-function billingKey(){ const b = billingInput(); return b.customer_type + '|' + b.country + '|' + b.postal_code + '|' + b.vat_id; }
+function billingKey(){ const b = billingInput(); return b.customer_type + '|' + b.country + '|' + b.state + '|' + b.postal_code + '|' + b.vat_id; }
 function taxNeedsPostal(country){ return country === 'United States' || country === 'Canada' || isBusiness(); }
+// What the server will insist on, checked here too so the button never enables for a request that is refused:
+// US needs state and ZIP, Canada needs a postal code, a business needs a postal code.
+function locationOk(){
+  const b = billingInput();
+  if (!b.country) return false;
+  if (taxNeedsPostal(b.country) && !b.postal_code) return false;
+  if (b.country === 'United States' && !b.state) return false;
+  return true;
+}
 function businessFieldsOk(){
   if (!isBusiness()) return true;
   return document.getElementById('p-legal-name').value.trim().length >= 2
@@ -556,6 +573,7 @@ function taxIsReady(){
   if (!QUOTE.tax_enabled) return true;
   const b = billingInput();
   if (!b.country || (taxNeedsPostal(b.country) && !b.postal_code)) return false;
+  if (b.country === 'United States' && !b.state) return false;
   return !!(TAX && TAX.key === billingKey());
 }
 // Tax and total for one plan from the single calculation: { tax_cents, total_cents } or null.
@@ -575,6 +593,8 @@ function onBillingChange(){
   const vatField = document.getElementById('vat-field');
   if (vatField) vatField.style.display = showVat ? '' : 'none';
   if (!showVat) document.getElementById('p-vat').value = '';
+  const stateField = document.getElementById('state-field');
+  if (stateField) stateField.style.display = country === 'United States' ? '' : 'none';
   const req = document.getElementById('postal-req');
   if (req) req.style.display = taxNeedsPostal(country) ? '' : 'none';
   clearTimeout(taxTimer);
@@ -586,7 +606,7 @@ function onBillingChange(){
   }
   renderDisclosure();
   if (countryBlocked()) { TAX = null; return; }
-  if (QUOTE && QUOTE.tax_enabled && country && (!taxNeedsPostal(country) || document.getElementById('p-postal').value.trim())) {
+  if (QUOTE && QUOTE.tax_enabled && country && (!taxNeedsPostal(country) || document.getElementById('p-postal').value.trim()) && (country !== 'United States' || document.getElementById('p-state').value)) {
     clearTimeout(taxTimer);   // renderDisclosure may already have scheduled one: keep a single request
     taxTimer = setTimeout(function () { taxTimer = null; loadTax(); }, 600);
   }
@@ -747,7 +767,7 @@ function renderDisclosure(){
   });
   // Plan switched: the tax amount depends on the price, so ask Stripe again.
   if (QUOTE && QUOTE.tax_enabled && !(TAX && TAX.key === billingKey()) && billingInput().country && !taxTimer) {
-    if (!taxNeedsPostal(billingInput().country) || billingInput().postal_code) taxTimer = setTimeout(function () { taxTimer = null; loadTax(); }, 300);
+    if ((!taxNeedsPostal(billingInput().country) || billingInput().postal_code) && (billingInput().country !== 'United States' || billingInput().state)) taxTimer = setTimeout(function () { taxTimer = null; loadTax(); }, 300);
   }
   // validateCard needs the card field, which is created later in the page: skip on first load.
   try { validateCard(); } catch (e) { /* card field not ready yet */ }
@@ -854,7 +874,7 @@ function validateCard(){
   const firstname = document.getElementById('p-firstname').value.trim();
   const country = document.getElementById('p-country').value;
   const consentsOk = document.getElementById('consent-terms').checked && document.getElementById('consent-immediate').checked;
-  btn.disabled = !(QUOTE && !countryBlocked() && taxIsReady() && businessFieldsOk() && cardComplete && firstname && country && consentsOk);
+  btn.disabled = !(QUOTE && !countryBlocked() && locationOk() && taxIsReady() && businessFieldsOk() && cardComplete && firstname && country && consentsOk);
   const help = document.getElementById('cta-help');
   if (help) {
     help.style.display = consentsOk ? 'none' : 'block';

@@ -57,3 +57,25 @@ A test clock moves time forward without waiting 14 days. The checkout creates it
 
 ## 8. Returning customer
 Cancel a test user fully (test 5), then sign in and open /payment/. Expect: no trial, the button says pay now, and the card is charged immediately.
+
+## 9. VAT and location cases (sandbox, Stripe Tax on)
+Turn on `STRIPE_TAX_ENABLED=true` in the **test** project only, with the Netherlands registration and the tax-exclusive prices in Stripe **sandbox**. For each case capture a screenshot of the payment page (tiles, tick box, button), the Stripe invoice or subscription, and the SQL result below.
+
+| # | Buyer | What to enter | Expect on the page | Expect in Stripe |
+|---|-------|---------------|--------------------|------------------|
+| 1 | Dutch consumer, monthly trial | Individual, Netherlands, postal code 3962EA, Builder | Tiles US$95.59 / US$119.79 / US$603.79, tick box "US$79/month + US$16.59 tax = US$95.59/month" | Subscription with trial, automatic tax on, 21% Dutch VAT on the first invoice |
+| 2 | German consumer, Lifetime | Individual, Germany, 10115, Lifetime | Button "Pay US$603.79 — get lifetime access" | Paid invoice US$499 + US$104.79 VAT (21%) |
+| 3 | German business, valid VAT number | Business, legal name, address, Germany, 10115, a real German VAT number (look in a company's Impressum) | Green "VAT number verified. No VAT is charged (reverse charge)." Tiles show plain prices | Customer has the tax id; invoice shows 0% reverse charge and the buyer's VAT number |
+| 4 | German business, invalid VAT number | Same, with DE999999999 | Orange "We could not verify this VAT number, so VAT is added as for a consumer." Tiles show prices with VAT | Customer has no tax id; invoice has 21% VAT |
+| 5 | US buyer | Individual, United States, state NY, ZIP 10001 | State and ZIP required; no tax added (not registered in New York) | Invoice with no tax; customer address has state and ZIP |
+| 6 | UK buyer | Choose United Kingdom | Message "not available in the United Kingdom yet", button disabled | Nothing created in Stripe |
+
+SQL to run in the Supabase **test** project after cases 1 to 5 (copy the result):
+```sql
+select customer_type, billing_country, billing_state, billing_postal_code, card_country, card_brand, vat_status, tax_cents, total_cents, accepted_at
+from public.checkout_consents order by accepted_at desc limit 10;
+
+select customer_type, legal_name, country, state, postal_code, vat_number, vies_status, vies_checked_at, card_country
+from public.billing_profiles order by updated_at desc limit 10;
+```
+Expect `card_country` to be `US` for the Stripe test cards, `vat_status` `valid`, `invalid` or empty as in the table, and one row per attempt.

@@ -25,6 +25,7 @@ insert into public.users (id, email) values ('00000000-0000-0000-0000-0000000000
 -- checkout_consents must already exist (earlier migration).
 \ir ../../supabase/migrations/20261202100000_checkout_consent_and_lifetime_spots.sql
 \ir ../../supabase/migrations/20261207140000_billing_profiles.sql
+\ir ../../supabase/migrations/20261207160000_sale_evidence.sql
 
 set role service_role;
 insert into public.billing_profiles (user_id, customer_type, legal_name, address_line1, city, postal_code, country, vat_number, vies_status, vies_checked_at)
@@ -49,9 +50,10 @@ begin
 end;
 $$;
 
--- consent rows can carry the new evidence
-insert into public.checkout_consents (user_id, flow, plan, terms_version, disclosure_text, immediate_performance, customer_type, vat_status)
-values ('00000000-0000-0000-0000-000000000001', 'trial', 'builder', '2026-11-18', 'text', true, 'business', 'valid');
+-- consent rows can carry the new evidence, including state, ZIP and the card country
+insert into public.checkout_consents (user_id, flow, plan, terms_version, disclosure_text, immediate_performance, customer_type, vat_status, billing_state, billing_postal_code, card_country, card_brand)
+values ('00000000-0000-0000-0000-000000000001', 'trial', 'builder', '2026-11-18', 'text', true, 'business', 'valid', 'NY', '10001', 'US', 'visa');
+update public.billing_profiles set state = 'NY', card_country = 'US', card_brand = 'visa' where user_id = '00000000-0000-0000-0000-000000000001';
 reset role;
 
 -- erasing the account keeps the tax evidence but drops the link to the person

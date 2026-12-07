@@ -92,6 +92,22 @@ const handler = createStripeSetupHandler({
       clearTimeout(timer);
     }
   },
+  lookupCard: async ({ payment_method, payment_intent }) => {
+    let pmId = payment_method ?? null;
+    if (!pmId && payment_intent) {
+      const pi = await stripe.paymentIntents.retrieve(payment_intent);
+      pmId = typeof pi.payment_method === 'string' ? pi.payment_method : pi.payment_method?.id ?? null;
+    }
+    if (!pmId) return null;
+    const pm = await stripe.paymentMethods.retrieve(pmId);
+    return pm.card ? { country: pm.card.country ?? null, brand: pm.card.brand ?? null } : null;
+  },
+  saveCardEvidence: async (userId, consentId, card) => {
+    if (consentId) {
+      must(await supabase.from('checkout_consents').update({ card_country: card.country, card_brand: card.brand }).eq('id', consentId));
+    }
+    must(await supabase.from('billing_profiles').update({ card_country: card.country, card_brand: card.brand }).eq('user_id', userId));
+  },
   saveBillingProfile: async (row) => {
     must(await supabase.from('billing_profiles').upsert(row, { onConflict: 'user_id' }));
   },
