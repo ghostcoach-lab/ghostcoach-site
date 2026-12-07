@@ -72,6 +72,30 @@ const handler = createStripeSetupHandler({
     if (error) throw new Error(error.message);
   },
 
+  checkVies: async (prefix, number) => {
+    // The EU Commission's public VIES service. It is often slow or down: any doubt means "unavailable".
+    const ctl = new AbortController();
+    const timer = setTimeout(() => ctl.abort(), 8000);
+    try {
+      const res = await fetch(`https://ec.europa.eu/taxation_customs/vies/rest-api/ms/${encodeURIComponent(prefix)}/vat/${encodeURIComponent(number)}`, { signal: ctl.signal });
+      if (!res.ok) return { status: 'unavailable' as const };
+      const data = await res.json();
+      if (data?.userError && data.userError !== 'VALID' && data.userError !== 'INVALID') return { status: 'unavailable' as const };
+      if (data?.valid === true) {
+        const clean = (v: unknown) => (typeof v === 'string' && v.trim() && v.trim() !== '---' ? v.trim().slice(0, 300) : null);
+        return { status: 'valid' as const, name: clean(data.name), address: clean(data.address) };
+      }
+      return { status: data?.valid === false ? 'invalid' as const : 'unavailable' as const };
+    } catch {
+      return { status: 'unavailable' as const };
+    } finally {
+      clearTimeout(timer);
+    }
+  },
+  saveBillingProfile: async (row) => {
+    must(await supabase.from('billing_profiles').upsert(row, { onConflict: 'user_id' }));
+  },
+
   stripe: {
     createCustomer: (p, key) => stripe.customers.create(p as never, { idempotencyKey: key }),
     createSetupIntent: (p, key) => stripe.setupIntents.create(p as never, { idempotencyKey: key }),
@@ -79,6 +103,10 @@ const handler = createStripeSetupHandler({
     updateCustomer: async (id, p) => { await stripe.customers.update(id, p as never); },
     createTaxId: async (id, type, value, key) => {
       await stripe.customers.createTaxId(id, { type, value } as never, { idempotencyKey: key });
+    },
+    clearTaxIds: async (id) => {
+      const existing = await stripe.customers.listTaxIds(id, { limit: 100 });
+      for (const t of existing.data) await stripe.customers.deleteTaxId(id, t.id);
     },
     createTaxCalculation: async (p) => {
       const c = await stripe.tax.calculations.create(p as never);

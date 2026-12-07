@@ -114,3 +114,8 @@ export function vatIdType(code: string): "eu_vat" | "gb_vat" | null {
   if (code === "GB") return "gb_vat";
   return EU_COUNTRY_CODES.includes(code) ? "eu_vat" : null;
 }
+
+// VAT numbers start with the country's VAT prefix. It is the ISO code except for Greece (EL).
+export function vatPrefix(code: string): string {
+  return code === "GR" ? "EL" : code;
+}
