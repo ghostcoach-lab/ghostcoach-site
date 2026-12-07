@@ -20,7 +20,7 @@ const lifetimeConsent = { ...consent, disclosure_text: "Pay US$499 once, today. 
 const billing = { country: "Netherlands", postal_code: "" };
 const inFourteenDays = () => Math.floor(Date.now() / 1000) + 14 * 86400;
 
-function setup(over: { user?: Record<string, unknown> | null; claim?: boolean; si?: Record<string, unknown>; inv?: Record<string, unknown>; finalInv?: Record<string, unknown>; sub?: Record<string, unknown>; tax?: boolean; calcError?: boolean; calc?: { amount_total: number; tax_amount_exclusive: number } } = {}) {
+function setup(over: { user?: Record<string, unknown> | null; claim?: boolean; si?: Record<string, unknown>; inv?: Record<string, unknown>; finalInv?: Record<string, unknown>; sub?: Record<string, unknown>; tax?: boolean; calcError?: boolean; calc?: { amount_total: number; tax_amount_exclusive: number }; vies?: "valid" | "invalid" | "unavailable" | "throws" } = {}) {
   const calls: Record<string, unknown[][]> = {};
   const rec = (name: string, ...args: unknown[]) => { (calls[name] ??= []).push(args); };
   const user = over.user === null ? null : { email: "a@b.co", plan: "builder", stripe_customer_id: null, status: "pending", ...over.user };
@@ -35,7 +35,14 @@ function setup(over: { user?: Record<string, unknown> | null; claim?: boolean; s
     claimLifetimeSpot: async (...a) => { rec("claim", ...a); return over.claim ?? true; },
     confirmLifetimeSpot: async (...a) => rec("confirmSpot", ...a),
     releaseLifetimeSpot: async (...a) => rec("release", ...a),
+    checkVies: async (...a) => {
+      rec("vies", ...a);
+      if (over.vies === "throws") throw new Error("network");
+      return { status: over.vies ?? "valid", name: "ACME GMBH", address: "HAUPTSTR 1, BERLIN" };
+    },
+    saveBillingProfile: async (row) => rec("saveBillingProfile", row),
     stripe: {
+      clearTaxIds: async (id) => rec("clearTaxIds", id),
       createCustomer: async (p, k) => { rec("createCustomer", p, k); return { id: "cus_1" }; },
       createSetupIntent: async (p, k) => { rec("createSetupIntent", p, k); return { id: "seti_1", client_secret: "seti_1_secret" }; },
       retrieveSetupIntent: async () => ({ id: "seti_1", status: "succeeded", customer: "cus_1", payment_method: "pm_1", metadata: { supabase_user_id: USER, plan: "builder" }, ...over.si }) as never,
@@ -267,16 +274,16 @@ const taxed = { amount_total: 9559, tax_amount_exclusive: 1659 };
 
 test("tax_preview: disabled returns the plain price; enabled returns Stripe's tax and total", async () => {
   let body = await (await setup().call({ action: "tax_preview", plan: "builder", billing })).json();
-  assert.deepEqual(body, { enabled: false, tax_cents: 0, total_cents: 7900, currency: "usd" });
+  assert.deepEqual(body, { enabled: false, tax_cents: 0, total_cents: 7900, currency: "usd", vat_check: { status: "none", message: null } });
   const t = setup({ tax: true, calc: taxed });
-  body = await (await t.call({ action: "tax_preview", plan: "builder", billing: { country: "Netherlands", postal_code: "3962EA", vat_id: "nl 123456789b01" } })).json();
-  assert.deepEqual(body, { enabled: true, tax_cents: 1659, total_cents: 9559, currency: "usd" });
+  body = await (await t.call({ action: "tax_preview", plan: "builder", billing: { country: "Netherlands", postal_code: "3962EA" } })).json();
+  assert.deepEqual(body, { enabled: true, tax_cents: 1659, total_cents: 9559, currency: "usd", vat_check: { status: "none", message: null } });
   const sent = t.calls.createTaxCalculation[0][0] as Record<string, any>;
   assert.equal(sent.line_items[0].amount, 7900);
   assert.equal(sent.line_items[0].tax_behavior, "exclusive");
   assert.equal(sent.customer_details.address.country, "NL");
   assert.equal(sent.customer_details.address.postal_code, "3962EA");
-  assert.deepEqual(sent.customer_details.tax_ids, [{ type: "eu_vat", value: "NL123456789B01" }]);
+  assert.equal(sent.customer_details.tax_ids, undefined, "an individual never sends a VAT number");
 });
 
 test("tax_preview: invalid billing and an address Stripe cannot place are refused", async () => {
@@ -294,10 +301,13 @@ test("prepare with tax: text must contain the total; customer gets address, tax-
   assert.equal(res.status, 409, "text without the total is refused");
   assert.equal((await res.json()).code, "quote_expired");
   const withTotal = { ...consent, disclosure_text: "US$79/month + US$16.59 tax = US$95.59/month, charged automatically." };
-  res = await t.call({ action: "prepare", billing: { country: "Netherlands", postal_code: "3962EA", vat_id: "NL123456789B01" }, plan: "builder", consent: withTotal, trial_end: inFourteenDays() });
+  res = await t.call({ action: "prepare", billing: { customer_type: "business", legal_name: "Acme BV", address_line1: "Dorpsstraat 1", city: "Houten", country: "Netherlands", postal_code: "3962EA", vat_id: "NL123456789B01" }, plan: "builder", consent: withTotal, trial_end: inFourteenDays() });
   assert.equal(res.status, 200);
   const upd = t.calls.updateCustomer[0][1] as Record<string, any>;
   assert.equal(upd.address.country, "NL");
+  assert.equal(upd.address.line1, "Dorpsstraat 1");
+  assert.equal(upd.address.city, "Houten");
+  assert.equal(upd.name, "Acme BV");
   assert.deepEqual(upd.tax, { validate_location: "immediately" });
   assert.deepEqual(t.calls.createTaxId[0].slice(0, 3), ["cus_1", "eu_vat", "NL123456789B01"]);
   const row = t.calls.recordConsent[0][0] as Record<string, unknown>;
@@ -354,11 +364,11 @@ test("countries: every option on /payment/ has a code; helpers", () => {
 });
 
 test("parseBilling", () => {
-  assert.deepEqual(parseBilling({ country: "Netherlands" }), { country_name: "Netherlands", country: "NL", postal_code: null, vat_id: null });
+  assert.deepEqual(parseBilling({ country: "Netherlands" }), { customer_type: "individual", country_name: "Netherlands", country: "NL", postal_code: null, vat_id: null, legal_name: null, address_line1: null, city: null });
   assert.equal(parseBilling({ country: "United States" }), null);
   assert.equal(parseBilling({ country: "United States", postal_code: "10001" })!.country, "US");
   assert.equal(parseBilling({ country: "Canada", postal_code: "<b>" }), null);
-  assert.equal(parseBilling({ country: "Germany", vat_id: "x" }), null);
+  assert.equal(parseBilling({ customer_type: "business", legal_name: "A GmbH", address_line1: "Str 1", city: "Berlin", postal_code: "10115", country: "Germany", vat_id: "x" }), null);
   assert.equal(parseBilling(null), null);
 });
 
@@ -417,4 +427,130 @@ test("the payment page blocks exactly the countries the server blocks", async ()
   assert.deepEqual(names.map((n) => countryCode(n)).sort(), [...BLOCKED_COUNTRIES].sort());
   assert.ok(html.includes("function countryBlocked()"));
   assert.match(html, /btn\.disabled = !\(QUOTE && !countryBlocked\(\)/);
+});
+
+const deBusiness = { customer_type: "business", legal_name: "Muster GmbH", address_line1: "Hauptstrasse 1", city: "Berlin", postal_code: "10115", country: "Germany", vat_id: "de 123 456 789" };
+const zeroTax = { amount_total: 7900, tax_amount_exclusive: 0 };
+
+test("parseBilling: a business needs legal name, address and postal code; an individual's VAT number is ignored", () => {
+  const ok = parseBilling(deBusiness)!;
+  assert.equal(ok.customer_type, "business");
+  assert.equal(ok.vat_id, "DE123456789");
+  assert.equal(ok.legal_name, "Muster GmbH");
+  for (const missing of ["legal_name", "address_line1", "city", "postal_code"]) {
+    assert.equal(parseBilling({ ...deBusiness, [missing]: "" }), null, missing + " is required for a business");
+  }
+  const person = parseBilling({ ...deBusiness, customer_type: "individual" })!;
+  assert.equal(person.vat_id, null);
+  assert.equal(person.legal_name, null);
+  assert.equal(parseBilling({ ...deBusiness, customer_type: undefined })!.customer_type, "individual");
+});
+
+test("German business with a valid VAT number: VIES checked, number sent to Stripe Tax, 0% VAT, result stored with date", async () => {
+  const t = setup({ tax: true, calc: zeroTax, vies: "valid" });
+  const prev = await (await t.call({ action: "tax_preview", plan: "builder", billing: deBusiness })).json();
+  assert.deepEqual(t.calls.vies[0], ["DE", "123456789"]);
+  assert.equal(prev.vat_check.status, "valid");
+  assert.equal(prev.tax_cents, 0);
+  const sent = t.calls.createTaxCalculation[0][0] as Record<string, any>;
+  assert.deepEqual(sent.customer_details.tax_ids, [{ type: "eu_vat", value: "DE123456789" }]);
+
+  const withText = { ...consent, disclosure_text: "After the trial: US$79/month, renewing monthly until you cancel." };
+  const res = await t.call({ action: "prepare", billing: deBusiness, plan: "builder", consent: withText, trial_end: inFourteenDays() });
+  assert.equal(res.status, 200);
+  assert.deepEqual(t.calls.clearTaxIds[0], ["cus_1"]);
+  assert.deepEqual(t.calls.createTaxId[0].slice(0, 3), ["cus_1", "eu_vat", "DE123456789"]);
+  const profile = t.calls.saveBillingProfile[0][0] as Record<string, any>;
+  assert.equal(profile.customer_type, "business");
+  assert.equal(profile.legal_name, "Muster GmbH");
+  assert.equal(profile.vat_number, "DE123456789");
+  assert.equal(profile.vies_status, "valid");
+  assert.equal(profile.vies_name, "ACME GMBH");
+  assert.ok(!Number.isNaN(Date.parse(profile.vies_checked_at)));
+  const row = t.calls.recordConsent[0][0] as Record<string, any>;
+  assert.equal(row.customer_type, "business");
+  assert.equal(row.vat_status, "valid");
+  const upd = t.calls.updateCustomer[0][1] as Record<string, any>;
+  assert.equal(upd.name, "Muster GmbH");
+  assert.equal(upd.address.line1, "Hauptstrasse 1");
+});
+
+test("German business with an invalid VAT number is treated as a consumer: no number sent, VAT charged", async () => {
+  const t = setup({ tax: true, calc: taxed, vies: "invalid" });
+  const prev = await (await t.call({ action: "tax_preview", plan: "builder", billing: deBusiness })).json();
+  assert.equal(prev.vat_check.status, "invalid");
+  assert.match(prev.vat_check.message, /consumer/);
+  assert.equal(prev.tax_cents, 1659);
+  assert.equal((t.calls.createTaxCalculation[0][0] as Record<string, any>).customer_details.tax_ids, undefined);
+  const withTotal = { ...consent, disclosure_text: "US$79/month + US$16.59 tax = US$95.59/month, charged automatically." };
+  const res = await t.call({ action: "prepare", billing: deBusiness, plan: "builder", consent: withTotal, trial_end: inFourteenDays() });
+  assert.equal(res.status, 200);
+  assert.equal(t.calls.createTaxId, undefined);
+  assert.deepEqual(t.calls.clearTaxIds[0], ["cus_1"], "old tax ids are always removed");
+  assert.equal((t.calls.saveBillingProfile[0][0] as Record<string, any>).vies_status, "invalid");
+});
+
+test("VIES down or failing: treated as a consumer, never 0% VAT", async () => {
+  for (const vies of ["unavailable", "throws"] as const) {
+    const t = setup({ tax: true, calc: taxed, vies });
+    const prev = await (await t.call({ action: "tax_preview", plan: "builder", billing: deBusiness })).json();
+    assert.equal(prev.vat_check.status, "unavailable", vies);
+    assert.match(prev.vat_check.message, /not available/);
+    assert.equal(prev.tax_cents, 1659);
+    assert.equal((t.calls.createTaxCalculation[0][0] as Record<string, any>).customer_details.tax_ids, undefined);
+  }
+});
+
+test("VAT number rules: individuals and non-EU countries skip VIES; prefix must match the country; Greece uses EL", async () => {
+  let t = setup({ tax: true, calc: taxed });
+  await t.call({ action: "tax_preview", plan: "builder", billing: { ...deBusiness, customer_type: "individual" } });
+  assert.equal(t.calls.vies, undefined, "an individual is never checked");
+
+  t = setup({ tax: true, calc: taxed });
+  const ch = await (await t.call({ action: "tax_preview", plan: "builder", billing: { ...deBusiness, country: "Switzerland", vat_id: "CHE123456789" } })).json();
+  assert.equal(ch.vat_check.status, "none");
+  assert.equal(t.calls.vies, undefined);
+
+  t = setup({ tax: true, calc: taxed });
+  const wrong = await (await t.call({ action: "tax_preview", plan: "builder", billing: { ...deBusiness, vat_id: "FR12345678901" } })).json();
+  assert.equal(wrong.vat_check.status, "invalid");
+  assert.match(wrong.vat_check.message, /start with DE/);
+  assert.equal(t.calls.vies, undefined, "a wrong prefix is refused without calling VIES");
+
+  t = setup({ tax: true, calc: zeroTax });
+  await t.call({ action: "tax_preview", plan: "builder", billing: { ...deBusiness, country: "Greece", vat_id: "EL123456789" } });
+  assert.deepEqual(t.calls.vies[0], ["EL", "123456789"]);
+});
+
+test("a business without a VAT number is a normal consumer-style sale and is still stored as a business", async () => {
+  const t = setup({ tax: true, calc: taxed });
+  const withTotal = { ...consent, disclosure_text: "US$79/month + US$16.59 tax = US$95.59/month, charged automatically." };
+  const res = await t.call({ action: "prepare", billing: { ...deBusiness, vat_id: "" }, plan: "builder", consent: withTotal, trial_end: inFourteenDays() });
+  assert.equal(res.status, 200);
+  assert.equal(t.calls.vies, undefined);
+  const profile = t.calls.saveBillingProfile[0][0] as Record<string, any>;
+  assert.equal(profile.customer_type, "business");
+  assert.equal(profile.vies_status, null);
+  assert.equal(profile.vat_number, null);
+});
+
+test("a UK business is still blocked before any VAT check", async () => {
+  const t = setup({ tax: true });
+  const res = await t.call({ action: "tax_preview", plan: "builder", billing: { ...deBusiness, country: "United Kingdom", vat_id: "GB123456789" } });
+  assert.equal(res.status, 403);
+  assert.equal(t.calls.vies, undefined);
+});
+
+test("the payment page asks for individual or business and sends the business fields to the server", () => {
+  const html = readFileSync(new URL("../../payment/index.html", import.meta.url), "utf8");
+  for (const id of ["p-type-individual", "p-type-business", "p-legal-name", "p-address", "p-city", "p-vat"]) {
+    assert.ok(html.includes(`id="${id}"`), "missing field " + id);
+  }
+  assert.match(html, /customer_type: biz \? 'business' : 'individual'/);
+  assert.match(html, /legal_name: biz \?/);
+  assert.match(html, /function businessFieldsOk\(\)/);
+  assert.match(html, /taxNeedsPostal\(country\)\{ return .*isBusiness\(\)/);
+  // The VAT number is only offered to businesses.
+  assert.match(html, /const showVat = biz && VAT_COUNTRIES/);
+  assert.ok(!html.includes("VAT number (optional, for businesses)"));
 });

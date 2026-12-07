@@ -193,6 +193,29 @@ nav{position:fixed;top:0;left:0;right:0;z-index:100;background:rgba(15,17,23,0.9
         <input type="tel" id="p-phone" placeholder="+31 6 12 34 56 78" autocomplete="tel" oninput="filterPhone(this)">
       </div>
 
+      <div class="field" id="type-field">
+        <label>I am buying as</label>
+        <div style="display:flex;gap:18px;font-size:14px;">
+          <label style="display:flex;align-items:center;gap:8px;margin:0;font-size:14px;font-weight:400;color:#0F1117;text-transform:none;letter-spacing:0;cursor:pointer;"><input type="radio" name="p-type" id="p-type-individual" value="individual" checked style="appearance:auto;-webkit-appearance:radio;width:16px;height:16px;padding:0;margin:0;flex:none;border:none;background:none;box-shadow:none;accent-color:#C8861E;" onchange="onBillingChange()"> An individual</label>
+          <label style="display:flex;align-items:center;gap:8px;margin:0;font-size:14px;font-weight:400;color:#0F1117;text-transform:none;letter-spacing:0;cursor:pointer;"><input type="radio" name="p-type" id="p-type-business" value="business" style="appearance:auto;-webkit-appearance:radio;width:16px;height:16px;padding:0;margin:0;flex:none;border:none;background:none;box-shadow:none;accent-color:#C8861E;" onchange="onBillingChange()"> A business</label>
+        </div>
+      </div>
+
+      <div id="business-fields" style="display:none;">
+        <div class="field">
+          <label>Legal business name <span class="req">*</span></label>
+          <input type="text" id="p-legal-name" placeholder="As it should appear on the invoice" autocomplete="organization" maxlength="120" oninput="validateCard()">
+        </div>
+        <div class="field">
+          <label>Business address <span class="req">*</span></label>
+          <input type="text" id="p-address" placeholder="Street and number" autocomplete="address-line1" maxlength="120" oninput="validateCard()">
+        </div>
+        <div class="field">
+          <label>City <span class="req">*</span></label>
+          <input type="text" id="p-city" autocomplete="address-level2" maxlength="80" oninput="validateCard()">
+        </div>
+      </div>
+
       <div class="field">
         <label>Country <span class="req">*</span></label>
         <select id="p-country" onchange="onBillingChange()">
@@ -207,7 +230,7 @@ nav{position:fixed;top:0;left:0;right:0;z-index:100;background:rgba(15,17,23,0.9
       </div>
 
       <div class="field" id="vat-field" style="display:none;">
-        <label>VAT number (optional, for businesses)</label>
+        <label>VAT number (optional)</label>
         <input type="text" id="p-vat" placeholder="e.g. NL123456789B01" autocomplete="off" maxlength="24" oninput="onBillingChange()">
       </div>
       <div id="tax-msg" role="alert" style="display:none;font-size:12px;color:#D85A30;margin:-8px 0 14px;line-height:1.5;"></div>
@@ -497,15 +520,29 @@ var VAT_COUNTRIES = ['Austria','Belgium','Bulgaria','Croatia','Cyprus','Czech Re
 var BLOCKED_COUNTRIES = ['United Kingdom'];
 var BLOCKED_MESSAGE = 'Sorry, GhostCoach is not available in the United Kingdom yet. We cannot take payment from UK customers right now.';
 function countryBlocked(){ return BLOCKED_COUNTRIES.indexOf(document.getElementById('p-country').value) !== -1; }
+function isBusiness(){ const el = document.getElementById('p-type-business'); return !!(el && el.checked); }
 function billingInput(){
+  const biz = isBusiness();
   return {
+    customer_type: biz ? 'business' : 'individual',
     country: document.getElementById('p-country').value,
     postal_code: document.getElementById('p-postal').value.trim(),
-    vat_id: document.getElementById('p-vat').value.trim()
+    vat_id: biz ? document.getElementById('p-vat').value.trim() : '',
+    legal_name: biz ? document.getElementById('p-legal-name').value.trim() : '',
+    address_line1: biz ? document.getElementById('p-address').value.trim() : '',
+    city: biz ? document.getElementById('p-city').value.trim() : ''
   };
 }
-function billingKey(){ const b = billingInput(); return currentPlan + '|' + b.country + '|' + b.postal_code + '|' + b.vat_id; }
-function taxNeedsPostal(country){ return country === 'United States' || country === 'Canada'; }
+// Only what changes the tax result: typing a street name must not ask Stripe again.
+function billingKey(){ const b = billingInput(); return currentPlan + '|' + b.customer_type + '|' + b.country + '|' + b.postal_code + '|' + b.vat_id; }
+function taxNeedsPostal(country){ return country === 'United States' || country === 'Canada' || isBusiness(); }
+function businessFieldsOk(){
+  if (!isBusiness()) return true;
+  return document.getElementById('p-legal-name').value.trim().length >= 2
+    && document.getElementById('p-address').value.trim().length >= 2
+    && document.getElementById('p-city').value.trim().length >= 1
+    && document.getElementById('p-postal').value.trim().length >= 2;
+}
 // Tax text for the tick box: a real total once Stripe has calculated it, otherwise the VAT_NOTE fallback.
 function moneyFromCents(cents, plan){
   const p = QUOTE.prices[plan];
@@ -525,14 +562,19 @@ function currentTax(){
 }
 function onBillingChange(){
   const country = document.getElementById('p-country').value;
+  const biz = isBusiness();
+  const bizFields = document.getElementById('business-fields');
+  if (bizFields) bizFields.style.display = biz ? '' : 'none';
+  const showVat = biz && VAT_COUNTRIES.indexOf(country) !== -1;
   const vatField = document.getElementById('vat-field');
-  if (vatField) vatField.style.display = VAT_COUNTRIES.indexOf(country) !== -1 ? '' : 'none';
-  if (VAT_COUNTRIES.indexOf(country) === -1) document.getElementById('p-vat').value = '';
+  if (vatField) vatField.style.display = showVat ? '' : 'none';
+  if (!showVat) document.getElementById('p-vat').value = '';
   const req = document.getElementById('postal-req');
   if (req) req.style.display = taxNeedsPostal(country) ? '' : 'none';
   clearTimeout(taxTimer);
   const msg = document.getElementById('tax-msg');
   if (msg) {
+    msg.style.color = '#D85A30';
     if (countryBlocked()) { msg.textContent = BLOCKED_MESSAGE; msg.style.display = 'block'; }
     else msg.style.display = 'none';
   }
@@ -543,6 +585,7 @@ function onBillingChange(){
   }
 }
 async function loadTax(){
+  if (countryBlocked()) return;   // nothing is sent for a country we do not sell to
   const key = billingKey();
   try {
     const session = await getUsableSession();
@@ -557,10 +600,15 @@ async function loadTax(){
     const msg = document.getElementById('tax-msg');
     if (!res.ok) {
       TAX = null;
-      if (msg) { msg.textContent = data.error || 'We could not calculate tax. Please check your country and postal code.'; msg.style.display = 'block'; }
+      if (msg) { msg.textContent = data.error || 'We could not calculate tax. Please check your country and postal code.'; msg.style.color = '#D85A30'; msg.style.display = 'block'; }
     } else {
       TAX = Object.assign({ key: key }, data);
-      if (msg) msg.style.display = 'none';
+      const vc = data.vat_check;
+      if (msg && vc && vc.message) {
+        msg.textContent = vc.message;
+        msg.style.color = vc.status === 'valid' ? '#0B7A60' : '#D85A30';
+        msg.style.display = 'block';
+      } else if (msg) { msg.style.display = 'none'; }
     }
     renderDisclosure();
   } catch (e) {
@@ -783,7 +831,7 @@ function validateCard(){
   const firstname = document.getElementById('p-firstname').value.trim();
   const country = document.getElementById('p-country').value;
   const consentsOk = document.getElementById('consent-terms').checked && document.getElementById('consent-immediate').checked;
-  btn.disabled = !(QUOTE && !countryBlocked() && taxIsReady() && cardComplete && firstname && country && consentsOk);
+  btn.disabled = !(QUOTE && !countryBlocked() && taxIsReady() && businessFieldsOk() && cardComplete && firstname && country && consentsOk);
   const help = document.getElementById('cta-help');
   if (help) {
     help.style.display = consentsOk ? 'none' : 'block';

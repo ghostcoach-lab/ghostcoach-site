@@ -30,7 +30,7 @@ Status today: the code does **not** collect VAT or sales tax. Customers pay the 
 
 ## What the code PR will do (after the decisions above)
 - Subscriptions: turn on automatic tax (`automatic_tax: { enabled: true }`), collect the billing country and postcode on /payment/, and show the exact total including tax before the customer pays.
-- Optional VAT number field for EU/UK businesses.
+- "I am buying as: individual / business" option. A business gives legal name, address, postal code and (optional) EU VAT number. The server checks the number with the EU VIES service and stores the result and date (table `billing_profiles`, also copied to `checkout_consents`). 0% VAT (reverse charge) applies only when VIES says valid. A missing, wrong or unverifiable number (including VIES being down) is treated as a consumer: VAT is charged. Old tax ids on the Stripe customer are removed at every checkout so a number can never carry over.
 - Lifetime: Stripe's automatic tax does not work on a plain one-time payment, so Lifetime moves to a one-time Invoice (same card flow, 3D Secure still works).
 - Copy: prices shown as "excl. VAT" only if decision 1 is exclusive.
 
