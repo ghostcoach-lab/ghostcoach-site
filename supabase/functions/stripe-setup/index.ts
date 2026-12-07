@@ -3,6 +3,7 @@
 // Required Supabase Edge Function secrets:
 //   STRIPE_SECRET_KEY, STRIPE_PRICE_BUILDER, STRIPE_PRICE_OPERATOR
 //   (optional) STRIPE_LIFETIME_AMOUNT in cents, default 49900
+//   (optional) STRIPE_TAX_ENABLED=true once Stripe Tax is set up (registrations + tax-exclusive prices)
 //   SUPABASE_URL (auto-injected), SB_SERVICE_ROLE_KEY
 
 import { serve }        from 'https://deno.land/std@0.168.0/http/server.ts';
@@ -19,6 +20,19 @@ const must = <T>(res: { data: T; error: { message: string } | null }): T => {
   if (res.error) throw new Error(res.error.message);
   return res.data;
 };
+
+// deno-lint-ignore no-explicit-any
+const toInvoice = (inv: any) => ({
+  id: inv.id as string,
+  status: inv.status as string,
+  customer: (typeof inv.customer === 'string' ? inv.customer : inv.customer?.id) ?? null,
+  metadata: inv.metadata ?? null,
+  total: inv.total as number,
+  tax: inv.tax ?? null,
+  automatic_tax_status: inv.automatic_tax?.status ?? null,
+  payment_intent_id: typeof inv.payment_intent === 'string' ? inv.payment_intent : inv.payment_intent?.id ?? null,
+  payment_intent_client_secret: typeof inv.payment_intent === 'object' ? inv.payment_intent?.client_secret ?? null : null,
+});
 
 const handler = createStripeSetupHandler({
   config: readStripeSetupConfig((n) => Deno.env.get(n)),
@@ -62,8 +76,19 @@ const handler = createStripeSetupHandler({
     createCustomer: (p, key) => stripe.customers.create(p as never, { idempotencyKey: key }),
     createSetupIntent: (p, key) => stripe.setupIntents.create(p as never, { idempotencyKey: key }),
     retrieveSetupIntent: async (id) => (await stripe.setupIntents.retrieve(id)) as never,
-    createPaymentIntent: (p, key) => stripe.paymentIntents.create(p as never, { idempotencyKey: key }),
-    retrievePaymentIntent: async (id) => (await stripe.paymentIntents.retrieve(id)) as never,
+    updateCustomer: async (id, p) => { await stripe.customers.update(id, p as never); },
+    createTaxId: async (id, type, value, key) => {
+      await stripe.customers.createTaxId(id, { type, value } as never, { idempotencyKey: key });
+    },
+    createTaxCalculation: async (p) => {
+      const c = await stripe.tax.calculations.create(p as never);
+      return { id: c.id, amount_total: c.amount_total, tax_amount_exclusive: c.tax_amount_exclusive };
+    },
+    createInvoice: (p, key) => stripe.invoices.create(p as never, { idempotencyKey: key }),
+    createInvoiceItem: async (p, key) => { await stripe.invoiceItems.create(p as never, { idempotencyKey: key }); },
+    finalizeInvoice: async (id) => toInvoice(await stripe.invoices.finalizeInvoice(id, { expand: ['payment_intent'] })),
+    retrieveInvoice: async (id) => toInvoice(await stripe.invoices.retrieve(id, { expand: ['payment_intent'] })),
+    voidInvoice: async (id) => { await stripe.invoices.voidInvoice(id); },
     setDefaultPaymentMethod: async (customerId, pm) => {
       await stripe.customers.update(customerId, { invoice_settings: { default_payment_method: pm } });
     },
