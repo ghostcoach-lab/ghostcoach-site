@@ -1,217 +1,117 @@
-// GhostCoach — Stripe Setup Edge Function
-// Called by /card/ page after user enters card details.
-// Creates Stripe customer (if needed), attaches payment method, then:
-//   builder / operator -> 14-day trialing subscription
-//   lifetime           -> one-time $499 charge (no trial, no subscription)
-// Returning customer (users.status = 'canceled', had builder/operator):
-//   -> new subscription on the plan they choose (Builder default), NO trial, charged
-//      immediately. Lifetime stays a one-time charge.
-//      If the bank asks for 3-D Secure the function answers requires_action
-//      with a client_secret and the page finishes the payment.
-// For trials, the customer.subscription.created Stripe
-// webhook then fires S5, which flips users.status from 'pending' to 'trialing'.
+// GhostCoach — Stripe checkout Edge Function (see handler.ts for the flow).
 //
-// Required Supabase Edge Function secrets (set via dashboard or CLI):
+// Required Supabase Edge Function secrets:
 //   STRIPE_SECRET_KEY, STRIPE_PRICE_BUILDER, STRIPE_PRICE_OPERATOR
 //   (optional) STRIPE_LIFETIME_AMOUNT in cents, default 49900
+//   (optional) STRIPE_TAX_ENABLED=true once Stripe Tax is set up (registrations + tax-exclusive prices)
 //   SUPABASE_URL (auto-injected), SB_SERVICE_ROLE_KEY
 
 import { serve }        from 'https://deno.land/std@0.168.0/http/server.ts';
 import { createClient } from 'https://esm.sh/@supabase/supabase-js@2';
 import Stripe           from 'https://esm.sh/stripe@14?target=deno';
 
-const stripe     = new Stripe(Deno.env.get('STRIPE_SECRET_KEY')!);
-const SUPABASE_URL  = Deno.env.get('SUPABASE_URL')!;
-const SERVICE_KEY   = Deno.env.get('SB_SERVICE_ROLE_KEY')!;
+import { readStripeSetupConfig } from './config.ts';
+import { createStripeSetupHandler } from './handler.ts';
 
-const CORS = {
-  'Access-Control-Allow-Origin':  '*',
-  'Access-Control-Allow-Headers': 'authorization, content-type',
+const stripe   = new Stripe(Deno.env.get('STRIPE_SECRET_KEY')!);
+const supabase = createClient(Deno.env.get('SUPABASE_URL')!, Deno.env.get('SB_SERVICE_ROLE_KEY')!);
+
+const must = <T>(res: { data: T; error: { message: string } | null }): T => {
+  if (res.error) throw new Error(res.error.message);
+  return res.data;
 };
 
-const json = (body: unknown, status = 200) =>
-  new Response(JSON.stringify(body), {
-    status,
-    headers: { ...CORS, 'Content-Type': 'application/json' },
-  });
-
-serve(async (req) => {
-  if (req.method === 'OPTIONS') return new Response('ok', { headers: CORS });
-
-  try {
-    // Verify authenticated GhostCoach user
-    const authHeader = req.headers.get('Authorization') ?? '';
-    const supabase   = createClient(SUPABASE_URL, SERVICE_KEY);
-    const { data: { user }, error: authError } = await supabase.auth.getUser(
-      authHeader.replace('Bearer ', '')
-    );
-    if (authError || !user) return json({ error: 'Unauthorised' }, 401);
-
-    const { payment_method_id, plan: requestedPlan } = await req.json();
-    if (!payment_method_id) return json({ error: 'payment_method_id required' }, 400);
-
-    // Load user record
-    const { data: userRecord, error: userError } = await supabase
-      .from('users')
-      .select('email, plan, stripe_customer_id, status')
-      .eq('id', user.id)
-      .single();
-
-    if (userError || !userRecord) return json({ error: 'User record not found' }, 404);
-    // 'pending'  = brand-new customer (gets the free trial).
-    // 'canceled' = returning customer restarting a plan (NO free trial).
-    // 'incomplete' / 'incomplete_expired' = an earlier restart was started but the bank
-    //   step (3-D Secure) was never finished: the customer may simply try again.
-    const isReturning = ['canceled', 'incomplete', 'incomplete_expired'].includes(userRecord.status);
-    if (userRecord.status !== 'pending' && !isReturning) {
-      return json({ error: 'Trial already activated', status: userRecord.status }, 409);
-    }
-
-    // Plan: the page may let the visitor switch plan on /payment/, so accept it
-    // (whitelisted) and fall back to the plan stored at signup.
-    const ALLOWED = ['builder', 'operator', 'lifetime'];
-    // A returning customer picks their plan on the page (Builder by default).
-    const plan: string = ALLOWED.includes(requestedPlan) ? requestedPlan
-                       : isReturning ? 'builder'
-                       : ALLOWED.includes(userRecord.plan) ? userRecord.plan
-                       : 'builder';
-    // For a returning customer the stored plan is only changed after payment succeeds,
-    // so a declined card never leaves the account on a plan they did not get.
-    if (plan !== userRecord.plan && !isReturning) {
-      await supabase.from('users').update({ plan }).eq('id', user.id);
-    }
-
-    // Lifetime has 50 founding-member spots. Count paid lifetime users first.
-    if (plan === 'lifetime') {
-      const { count, error: countError } = await supabase
-        .from('users')
-        .select('id', { count: 'exact', head: true })
-        .eq('plan', 'lifetime')
-        .neq('status', 'pending')
-        .neq('id', user.id);
-      if (countError) return json({ error: 'Could not check Lifetime availability' }, 500);
-      if ((count ?? 0) >= 50) return json({ error: 'All 50 founding-member spots are taken.', code: 'lifetime_sold_out' }, 409);
-    }
-
-    // Create Stripe customer if this is the first card entry
-    let customerId: string = userRecord.stripe_customer_id;
-    if (!customerId) {
-      const customer = await stripe.customers.create({
-        email:    userRecord.email,
-        metadata: { supabase_user_id: user.id },
-      });
-      customerId = customer.id;
-      await supabase
-        .from('users')
-        .update({ stripe_customer_id: customerId })
-        .eq('id', user.id);
-    }
-
-    // Attach payment method and set as default
-    await stripe.paymentMethods.attach(payment_method_id, { customer: customerId });
-    await stripe.customers.update(customerId, {
-      invoice_settings: { default_payment_method: payment_method_id },
-    });
-
-    // ── Lifetime: one-time charge, no trial, no subscription ──────────────
-    if (plan === 'lifetime') {
-      const amount = parseInt(Deno.env.get('STRIPE_LIFETIME_AMOUNT') ?? '49900', 10);
-      const intent = await stripe.paymentIntents.create({
-        amount,
-        currency:       'usd',
-        customer:       customerId,
-        payment_method: payment_method_id,
-        confirm:        true,
-        automatic_payment_methods: { enabled: true, allow_redirects: 'never' },
-        description:    'GhostCoach Lifetime (founding member)',
-        metadata:       { plan: 'lifetime', supabase_user_id: user.id },
-      });
-      if (intent.status !== 'succeeded') {
-        return json({ error: 'Payment was not completed (' + intent.status + '). Please try another card.' }, 402);
-      }
-      await supabase.from('users').update({
-        plan:   'lifetime',
-        status: 'active',
-      }).eq('id', user.id);
-      return json({ payment_intent_id: intent.id, status: 'succeeded', plan: 'lifetime' });
-    }
-
-    // ── Builder / Operator: 14-day trialing subscription ───────────────────
-    const priceMap: Record<string, string | undefined> = {
-      builder:  Deno.env.get('STRIPE_PRICE_BUILDER'),
-      operator: Deno.env.get('STRIPE_PRICE_OPERATOR'),
-    };
-    const priceId = priceMap[plan];
-    if (!priceId) return json({ error: 'No Stripe price configured for this plan' }, 500);
-
-    // ── Returning customer: no trial, first month charged now ─────────────
-    if (isReturning) {
-      const sub = await stripe.subscriptions.create({
-        customer:               customerId,
-        items:                  [{ price: priceId }],
-        default_payment_method: payment_method_id,
-        metadata:               { plan, supabase_user_id: user.id, restart: 'true' },
-        payment_settings: {
-          payment_method_types:        ['card'],
-          save_default_payment_method: 'on_subscription',
-        },
-        expand: ['latest_invoice.payment_intent'],
-      });
-      const pi = (sub.latest_invoice as any)?.payment_intent;
-
-      if (sub.status === 'active') {
-        await supabase.from('users').update({
-          plan,
-          status:                 'active',
-          stripe_subscription_id: sub.id,
-        }).eq('id', user.id);
-        return json({ subscription_id: sub.id, status: 'active', restarted: true });
-      }
-
-      // Bank wants 3-D Secure: hand the secret to the page, which confirms it.
-      // Stripe then sends invoice.payment_succeeded and S5 marks the user active.
-      if (sub.status === 'incomplete' && pi && pi.status === 'requires_action') {
-        return json({
-          requires_action: true,
-          client_secret:   pi.client_secret,
-          subscription_id: sub.id,
-          status:          sub.status,
-        });
-      }
-
-      // Declined or any other failure: cancel the unpaid subscription so nothing is left hanging.
-      try { await stripe.subscriptions.cancel(sub.id); } catch (e) { console.error('stripe-setup cleanup:', e); }
-      return json({ error: 'Your card was declined. Please try another card.' }, 402);
-    }
-
-    const subscription = await stripe.subscriptions.create({
-      customer:             customerId,
-      items:                [{ price: priceId }],
-      trial_period_days:    14,
-      default_payment_method: payment_method_id,
-      metadata:             { plan, supabase_user_id: user.id },
-      payment_settings: {
-        payment_method_types:           ['card'],
-        save_default_payment_method:    'on_subscription',
-      },
-    });
-
-    const trialEnd = subscription.trial_end
-      ? new Date(subscription.trial_end * 1000).toISOString()
-      : new Date(Date.now() + 14 * 24 * 60 * 60 * 1000).toISOString();
-
-    await supabase.from('users').update({
-      status:                  'trialing',
-      trial_start:             new Date().toISOString(),
-      trial_end:               trialEnd,
-      stripe_subscription_id:  subscription.id,
-    }).eq('id', user.id);
-
-    return json({ subscription_id: subscription.id, status: subscription.status });
-
-  } catch (err) {
-    console.error('stripe-setup:', err);
-    const message = err instanceof Error ? err.message : 'Internal error';
-    return json({ error: message }, 500);
-  }
+// deno-lint-ignore no-explicit-any
+const toInvoice = (inv: any) => ({
+  id: inv.id as string,
+  status: inv.status as string,
+  customer: (typeof inv.customer === 'string' ? inv.customer : inv.customer?.id) ?? null,
+  metadata: inv.metadata ?? null,
+  total: inv.total as number,
+  tax: inv.tax ?? null,
+  automatic_tax_status: inv.automatic_tax?.status ?? null,
+  payment_intent_id: typeof inv.payment_intent === 'string' ? inv.payment_intent : inv.payment_intent?.id ?? null,
+  payment_intent_client_secret: typeof inv.payment_intent === 'object' ? inv.payment_intent?.client_secret ?? null : null,
 });
+
+const handler = createStripeSetupHandler({
+  config: readStripeSetupConfig((n) => Deno.env.get(n)),
+  log: (...a) => console.error(...a),
+
+  authenticate: async (token) => {
+    const { data: { user }, error } = await supabase.auth.getUser(token);
+    return error || !user ? null : { userId: user.id };
+  },
+  loadUser: async (userId) => {
+    const { data } = await supabase.from('users')
+      .select('email, plan, stripe_customer_id, status').eq('id', userId).single();
+    return data ?? null;
+  },
+  updateUser: async (userId, fields) => {
+    must(await supabase.from('users').update(fields).eq('id', userId));
+  },
+  recordConsent: async (row) => {
+    const { data, error } = await supabase.from('checkout_consents').insert(row).select('id').single();
+    if (error || !data) throw new Error(error?.message ?? 'Could not record consent');
+    return data.id as string;
+  },
+  attachConsentIntent: async (consentId, field, id) => {
+    must(await supabase.from('checkout_consents').update({ [field]: id }).eq('id', consentId));
+  },
+  claimLifetimeSpot: async (userId, limit) => {
+    const { data, error } = await supabase.rpc('claim_lifetime_spot', { p_user_id: userId, p_limit: limit });
+    if (error) throw new Error(error.message);
+    return data === true;
+  },
+  confirmLifetimeSpot: async (userId, paymentIntentId) => {
+    const { error } = await supabase.rpc('confirm_lifetime_spot', { p_user_id: userId, p_payment_intent_id: paymentIntentId });
+    if (error) throw new Error(error.message);
+  },
+  releaseLifetimeSpot: async (userId) => {
+    const { error } = await supabase.rpc('release_lifetime_spot', { p_user_id: userId });
+    if (error) throw new Error(error.message);
+  },
+
+  stripe: {
+    createCustomer: (p, key) => stripe.customers.create(p as never, { idempotencyKey: key }),
+    createSetupIntent: (p, key) => stripe.setupIntents.create(p as never, { idempotencyKey: key }),
+    retrieveSetupIntent: async (id) => (await stripe.setupIntents.retrieve(id)) as never,
+    updateCustomer: async (id, p) => { await stripe.customers.update(id, p as never); },
+    createTaxId: async (id, type, value, key) => {
+      await stripe.customers.createTaxId(id, { type, value } as never, { idempotencyKey: key });
+    },
+    createTaxCalculation: async (p) => {
+      const c = await stripe.tax.calculations.create(p as never);
+      return { id: c.id, amount_total: c.amount_total, tax_amount_exclusive: c.tax_amount_exclusive };
+    },
+    createInvoice: (p, key) => stripe.invoices.create(p as never, { idempotencyKey: key }),
+    createInvoiceItem: async (p, key) => { await stripe.invoiceItems.create(p as never, { idempotencyKey: key }); },
+    finalizeInvoice: async (id) => toInvoice(await stripe.invoices.finalizeInvoice(id, { expand: ['payment_intent'] })),
+    retrieveInvoice: async (id) => toInvoice(await stripe.invoices.retrieve(id, { expand: ['payment_intent'] })),
+    voidInvoice: async (id) => { await stripe.invoices.voidInvoice(id); },
+    setDefaultPaymentMethod: async (customerId, pm) => {
+      await stripe.customers.update(customerId, { invoice_settings: { default_payment_method: pm } });
+    },
+    createSubscription: async (p, key) => {
+      const sub = await stripe.subscriptions.create(
+        { ...(p as never), expand: ['latest_invoice.payment_intent'] } as never,
+        { idempotencyKey: key },
+      ) as any;
+      const pi = sub.latest_invoice?.payment_intent;
+      return {
+        id: sub.id,
+        status: sub.status,
+        trial_end: sub.trial_end,
+        latest_payment_intent_status: pi?.status ?? null,
+        latest_payment_intent_client_secret: pi?.client_secret ?? null,
+      };
+    },
+    cancelSubscription: async (id) => { await stripe.subscriptions.cancel(id); },
+    retrievePrice: async (id) => {
+      const p = await stripe.prices.retrieve(id);
+      return { unit_amount: p.unit_amount, currency: p.currency, interval: p.recurring?.interval ?? null };
+    },
+  },
+});
+
+serve(handler);
