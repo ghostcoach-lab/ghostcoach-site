@@ -37,7 +37,8 @@ Status today: the code does **not** collect VAT or sales tax. Customers pay the 
 ## Decisions recorded (4 Dec 2026)
 - Tax is added on top of prices; the customer sees the total including tax before paying (page shows "US$79/month + US$16.59 tax = US$95.59/month").
 - EU consumers: charge 21% Dutch VAT now (EU small-business rule, under EUR 10,000 per year of sales to other EU countries), and register for OSS before reaching that limit. In Stripe, look for the question about the EUR 10,000 threshold and answer Yes (Stripe then applies your home-country rate and tracks your total EU sales against EUR 10,000).
-- UK: register for UK VAT before selling to UK consumers. Until then keep the UK out of ad targeting.
+- UK: register for UK VAT before selling to UK consumers. Until then keep the UK out of ad targeting. **The checkout now refuses UK buyers** (server and payment page, code `country_blocked`); to open the UK later, remove `GB` from `BLOCKED_COUNTRIES` in `supabase/functions/stripe-setup/handler.ts` and `United Kingdom` from `BLOCKED_COUNTRIES` in `payment/index.html` (a test checks both lists match), and add the UK registration in Stripe.
+- Done in Stripe (7 Dec 2026): Netherlands domestic registration added (small seller = Yes); tax settings: default category SaaS (business use), tax not included in prices; Builder and Operator prices checked as tax-exclusive.
 - Norway, Iceland, Liechtenstein: none yet. US: check state by state with Stripe's Thresholds monitor.
 
 ## Turning tax on in the code (PR stripe-tax-automatic)

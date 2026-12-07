@@ -118,6 +118,15 @@ export function formatMoney(amountCents: number, currency: string): string {
   return (currency.toLowerCase() === "usd" ? "US$" : currency.toUpperCase() + " ") + text;
 }
 
+// Countries where we do not sell yet. The United Kingdom needs a UK VAT registration with HMRC first.
+// To open a country, remove its code here and in BLOCKED_COUNTRIES on payment/index.html.
+export const BLOCKED_COUNTRIES = ["GB"];
+export const COUNTRY_BLOCKED_MESSAGE =
+  "Sorry, GhostCoach is not available in the United Kingdom yet. We cannot take payment from UK customers right now.";
+export function isCountryBlocked(code: string | null | undefined): boolean {
+  return !!code && BLOCKED_COUNTRIES.includes(code);
+}
+
 const TAX_LOCATION_MESSAGE = "We could not work out the tax for that address. Please check your country and postal code.";
 function isTaxLocationError(err: unknown): boolean {
   const e = err as { code?: string; message?: string } | null;
@@ -199,6 +208,7 @@ export function createStripeSetupHandler(deps: StripeSetupDeps) {
       if (action === "tax_preview") {
         const billing = parseBilling(body.billing);
         if (!billing) return reply({ error: "Please check your country and postal code.", code: "billing_invalid" }, 400);
+        if (isCountryBlocked(billing.country)) return reply({ error: COUNTRY_BLOCKED_MESSAGE, code: "country_blocked" }, 403);
         const planWanted = PLANS.includes(body.plan as Plan) ? (body.plan as Plan) : "builder";
         try {
           return reply(await previewTax(planWanted, billing, await makeQuote()));
@@ -276,6 +286,9 @@ export function createStripeSetupHandler(deps: StripeSetupDeps) {
 
       // ── prepare ────────────────────────────────────────────────────────────
       async function prepare(): Promise<Response> {
+        // Checked first: nothing is recorded, no Lifetime spot is held and no Stripe object is created for a blocked country.
+        const early = parseBilling(body.billing);
+        if (early && isCountryBlocked(early.country)) return reply({ error: COUNTRY_BLOCKED_MESSAGE, code: "country_blocked" }, 403);
         const consent = validateConsent(body.consent);
         if (!consent) return reply({ error: "Please accept the terms to continue.", code: "consent_required" }, 400);
 

@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 
 import { readStripeSetupConfig } from "../../supabase/functions/stripe-setup/config.ts";
-import { createStripeSetupHandler, parseBilling, validateConsent } from "../../supabase/functions/stripe-setup/handler.ts";
+import { BLOCKED_COUNTRIES, COUNTRY_BLOCKED_MESSAGE, createStripeSetupHandler, isCountryBlocked, parseBilling, validateConsent } from "../../supabase/functions/stripe-setup/handler.ts";
 import { COUNTRY_CODES, countryCode, vatIdType } from "../../supabase/functions/stripe-setup/countries.ts";
 import { readFileSync } from "node:fs";
 
@@ -369,4 +369,52 @@ test("validateConsent", () => {
   assert.equal(validateConsent({ ...consent, terms_version: "<script>" }), null);
   assert.equal(validateConsent({ ...consent, immediate_performance: undefined }), null);
   assert.equal(validateConsent(null), null);
+});
+
+test("UK is blocked: tax_preview, trial prepare and Lifetime prepare are refused before anything is created", async () => {
+  const uk = { country: "United Kingdom", postal_code: "SW1A 1AA" };
+  const t = setup({ tax: true });
+  let res = await t.call({ action: "tax_preview", plan: "builder", billing: uk });
+  assert.equal(res.status, 403);
+  let body = await res.json();
+  assert.equal(body.code, "country_blocked");
+  assert.equal(body.error, COUNTRY_BLOCKED_MESSAGE);
+  assert.equal(t.calls.createTaxCalculation, undefined);
+
+  res = await t.call({ action: "prepare", billing: uk, plan: "builder", trial_end: inFourteenDays(), consent });
+  assert.equal(res.status, 403);
+  assert.equal((await res.json()).code, "country_blocked");
+
+  res = await t.call({ action: "prepare", billing: uk, plan: "lifetime", consent: lifetimeConsent });
+  assert.equal(res.status, 403);
+  assert.equal((await res.json()).code, "country_blocked");
+
+  // Refused even without consent text, and for a returning customer.
+  const r = setup({ user: { status: "canceled" } });
+  assert.equal((await r.call({ action: "prepare", billing: uk, plan: "builder" })).status, 403);
+
+  for (const name of ["recordConsent", "createCustomer", "createSetupIntent", "createSubscription", "claim", "createInvoice", "updateCustomer"]) {
+    assert.equal(t.calls[name], undefined, name + " must not run for a blocked country");
+    assert.equal(r.calls[name], undefined, name + " must not run for a blocked country");
+  }
+});
+
+test("other countries are not blocked, and the UK maps to the ISO code GB", () => {
+  assert.equal(countryCode("United Kingdom"), "GB");
+  assert.deepEqual(BLOCKED_COUNTRIES, ["GB"]);
+  assert.equal(isCountryBlocked("GB"), true);
+  for (const c of ["NL", "DE", "US", "IE", "AU", "NZ", "SG", "CA"]) assert.equal(isCountryBlocked(c), false);
+  assert.equal(isCountryBlocked(null), false);
+  for (const code of Object.values(COUNTRY_CODES)) assert.match(code, /^[A-Z]{2}$/);
+  assert.ok(!Object.values(COUNTRY_CODES).includes("UK"), "UK is not an ISO country code; Stripe needs GB");
+});
+
+test("the payment page blocks exactly the countries the server blocks", async () => {
+  const html = readFileSync(new URL("../../payment/index.html", import.meta.url), "utf8");
+  const list = html.match(/var BLOCKED_COUNTRIES = \[([^\]]*)\];/);
+  assert.ok(list, "payment page has no BLOCKED_COUNTRIES");
+  const names = [...list![1].matchAll(/'([^']+)'/g)].map((m) => m[1]);
+  assert.deepEqual(names.map((n) => countryCode(n)).sort(), [...BLOCKED_COUNTRIES].sort());
+  assert.ok(html.includes("function countryBlocked()"));
+  assert.match(html, /btn\.disabled = !\(QUOTE && !countryBlocked\(\)/);
 });
