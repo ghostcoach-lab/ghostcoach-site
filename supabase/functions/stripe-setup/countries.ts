@@ -94,7 +94,7 @@ export const COUNTRY_CODES: Record<string, string> = {
   "Uganda": "UG",
   "Ukraine": "UA",
   "United Arab Emirates": "AE",
-  "United Kingdom": "UK",
+  "United Kingdom": "GB",
   "United States": "US",
   "Uruguay": "UY",
   "Uzbekistan": "UZ",

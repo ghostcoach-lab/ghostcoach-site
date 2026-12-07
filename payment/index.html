@@ -417,6 +417,7 @@ const planResolved = (async () => {
           if (prof.phone)     document.getElementById('p-phone').value     = prof.phone;
           if (prof.country)   document.getElementById('p-country').value   = prof.country;
           updateAvatar();
+          onBillingChange();
           validateCard();
         }
       }
@@ -491,7 +492,11 @@ var QUOTE = null;
 var TAX = null;
 var taxTimer = null;
 // Countries where a business VAT number can be entered.
-var VAT_COUNTRIES = ['Austria','Belgium','Bulgaria','Croatia','Cyprus','Czech Republic','Denmark','Estonia','Finland','France','Germany','Greece','Hungary','Ireland','Italy','Latvia','Lithuania','Luxembourg','Malta','Netherlands','Poland','Portugal','Romania','Slovakia','Slovenia','Spain','Sweden','United Kingdom'];
+var VAT_COUNTRIES = ['Austria','Belgium','Bulgaria','Croatia','Cyprus','Czech Republic','Denmark','Estonia','Finland','France','Germany','Greece','Hungary','Ireland','Italy','Latvia','Lithuania','Luxembourg','Malta','Netherlands','Poland','Portugal','Romania','Slovakia','Slovenia','Spain','Sweden'];
+// Countries where we do not sell yet (the server enforces the same list). UK: waiting for a UK VAT registration.
+var BLOCKED_COUNTRIES = ['United Kingdom'];
+var BLOCKED_MESSAGE = 'Sorry, GhostCoach is not available in the United Kingdom yet. We cannot take payment from UK customers right now.';
+function countryBlocked(){ return BLOCKED_COUNTRIES.indexOf(document.getElementById('p-country').value) !== -1; }
 function billingInput(){
   return {
     country: document.getElementById('p-country').value,
@@ -526,8 +531,13 @@ function onBillingChange(){
   const req = document.getElementById('postal-req');
   if (req) req.style.display = taxNeedsPostal(country) ? '' : 'none';
   clearTimeout(taxTimer);
-  const msg = document.getElementById('tax-msg'); if (msg) msg.style.display = 'none';
+  const msg = document.getElementById('tax-msg');
+  if (msg) {
+    if (countryBlocked()) { msg.textContent = BLOCKED_MESSAGE; msg.style.display = 'block'; }
+    else msg.style.display = 'none';
+  }
   renderDisclosure();
+  if (countryBlocked()) { TAX = null; return; }
   if (QUOTE && QUOTE.tax_enabled && country && (!taxNeedsPostal(country) || document.getElementById('p-postal').value.trim())) {
     taxTimer = setTimeout(loadTax, 600);
   }
@@ -773,7 +783,7 @@ function validateCard(){
   const firstname = document.getElementById('p-firstname').value.trim();
   const country = document.getElementById('p-country').value;
   const consentsOk = document.getElementById('consent-terms').checked && document.getElementById('consent-immediate').checked;
-  btn.disabled = !(QUOTE && taxIsReady() && cardComplete && firstname && country && consentsOk);
+  btn.disabled = !(QUOTE && !countryBlocked() && taxIsReady() && cardComplete && firstname && country && consentsOk);
   const help = document.getElementById('cta-help');
   if (help) {
     help.style.display = consentsOk ? 'none' : 'block';
@@ -826,6 +836,7 @@ function showSessionExpired(){
 // ── Start trial (v28: Stripe createPaymentMethod → n8n S5) ─────
 async function handleStart(){
   const btn = document.getElementById('cta-btn');
+  if (countryBlocked()) { onBillingChange(); return; }   // belt and braces: the button is already disabled
   const originalText = btn.textContent;
   btn.disabled = true;
   btn.textContent = 'Processing…';
