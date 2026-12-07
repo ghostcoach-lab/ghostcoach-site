@@ -56,7 +56,10 @@ export interface StripeSetupDeps {
     createTaxId(customerId: string, type: string, value: string, idempotencyKey: string): Promise<void>;
     // Removes every tax id from the customer, so an old valid VAT number can never give a later purchase 0% VAT.
     clearTaxIds(customerId: string): Promise<void>;
-    createTaxCalculation(params: Record<string, unknown>): Promise<{ id: string; amount_total: number; tax_amount_exclusive: number }>;
+    createTaxCalculation(params: Record<string, unknown>): Promise<{
+      id: string; amount_total: number; tax_amount_exclusive: number;
+      line_items?: { reference: string | null; amount: number; amount_tax: number }[];
+    }>;
     createInvoice(params: Record<string, unknown>, idempotencyKey: string): Promise<{ id: string }>;
     createInvoiceItem(params: Record<string, unknown>, idempotencyKey: string): Promise<void>;
     finalizeInvoice(id: string): Promise<StripeInvoice>;
@@ -111,6 +114,9 @@ export interface TaxPreview {
   tax_cents: number;
   total_cents: number;
   currency: string;
+  // Tax and total for every plan, from the same Stripe calculation, so the page can show the total
+  // including tax for all three plans at once. tax_cents / total_cents above are for the requested plan.
+  plans?: Partial<Record<Plan, { tax_cents: number; total_cents: number }>>;
   vat_check?: { status: VatCheck["status"]; message: string | null };
 }
 
@@ -319,19 +325,35 @@ export function createStripeSetupHandler(deps: StripeSetupDeps) {
       async function previewTax(forPlan: Plan, billing: Billing, quote: Quote, vat: VatCheck): Promise<TaxPreview> {
         const price = quote.prices[forPlan];
         const vat_check = { status: vat.status, message: vat.message };
+        // Every plan priced in the same currency goes into ONE calculation, so Stripe is asked once.
+        const included = PLANS.filter((p) => quote.prices[p].currency === price.currency);
         if (!config.taxEnabled) {
-          return { enabled: false, tax_cents: 0, total_cents: price.amount_cents, currency: price.currency, vat_check };
+          const plans: NonNullable<TaxPreview["plans"]> = {};
+          for (const p of included) plans[p] = { tax_cents: 0, total_cents: quote.prices[p].amount_cents };
+          return { enabled: false, tax_cents: 0, total_cents: price.amount_cents, currency: price.currency, plans, vat_check };
         }
         const calc = await stripe.createTaxCalculation({
           currency: price.currency,
-          line_items: [{ amount: price.amount_cents, reference: forPlan, tax_behavior: "exclusive" }],
+          line_items: included.map((p) => ({ amount: quote.prices[p].amount_cents, reference: p, tax_behavior: "exclusive" })),
           customer_details: {
             address: { country: billing.country, ...(billing.postal_code ? { postal_code: billing.postal_code } : {}) },
             address_source: "billing",
             ...(taxIds(billing, vat) ? { tax_ids: taxIds(billing, vat) } : {}),
           },
+          expand: ["line_items"],
         });
-        return { enabled: true, tax_cents: calc.tax_amount_exclusive, total_cents: calc.amount_total, currency: price.currency, vat_check };
+        const plans: NonNullable<TaxPreview["plans"]> = {};
+        for (const line of calc.line_items ?? []) {
+          const p = PLANS.find((x) => x === line.reference);
+          if (p) plans[p] = { tax_cents: line.amount_tax, total_cents: line.amount + line.amount_tax };
+        }
+        // No line detail from Stripe: the totals are only usable when one plan was calculated.
+        if (!plans[forPlan] && included.length === 1) {
+          plans[forPlan] = { tax_cents: calc.tax_amount_exclusive, total_cents: calc.amount_total };
+        }
+        const mine = plans[forPlan];
+        if (!mine) throw new Error("Stripe Tax did not return a result for the plan");
+        return { enabled: true, tax_cents: mine.tax_cents, total_cents: mine.total_cents, currency: price.currency, plans, vat_check };
       }
 
       // ── quote: live prices from Stripe and the exact trial end the page will show ──
