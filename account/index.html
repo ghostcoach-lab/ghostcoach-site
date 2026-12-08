@@ -105,6 +105,8 @@
   .plan-current { display:flex; align-items:center; gap:12px; margin-bottom:20px; }
   .plan-pill { font-size:12px; font-weight:600; text-transform:uppercase; letter-spacing:1px; color:var(--amber); background:rgba(200,134,30,0.08); padding:5px 12px; border-radius:999px; }
   .plan-status { font-size:13px; color:rgba(15,17,23,0.55); }
+  .plan-trial-note { font-size:14px; line-height:1.6; color:#2E3140; margin:0 0 16px; }
+  .plan-trial-note strong { font-weight:600; color:#0F1117; }
   .billing-actions { display:flex; flex-wrap:wrap; gap:10px; margin-bottom:20px; }
   .payment-method { font-size:13px; color:rgba(15,17,23,0.6); padding-top:16px; border-top:1px solid rgba(15,17,23,0.06); }
 
@@ -340,6 +342,7 @@
       <span class="plan-pill" id="gc-plan-pill">Builder</span>
       <span class="plan-status" id="gc-plan-status">14-day trial</span>
     </div>
+    <p class="plan-trial-note" id="gc-trial-note" style="display:none;"></p>
     <div class="billing-actions" id="gc-billing-actions">
       <a class="btn btn-primary" id="gc-restart" href="/payment/" style="display:none;text-decoration:none;">Restart your plan</a>
       <button type="button" class="btn btn-primary" id="gc-upgrade" data-action="upgrade">Upgrade to Operator</button>

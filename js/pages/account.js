@@ -285,6 +285,25 @@
   else if (status === 'past_due') statusText = 'Payment past due';
   document.getElementById('gc-plan-status').textContent = statusText;
 
+  // Trial end date: when the free trial ends and the first payment is taken.
+  // Read in its own query so a problem here can never break the rest of the page.
+  (async function showTrialEnd() {
+    const note = document.getElementById('gc-trial-note');
+    if (!note || !(status === 'trialing' || status === 'trial') || isEnded || subscription.cancel_at_period_end) return;
+    try {
+      const { data } = await gcSupabase.from('users').select('trial_end').eq('id', userId).maybeSingle();
+      const end = data && data.trial_end ? new Date(data.trial_end) : null;
+      if (!end || isNaN(end.getTime()) || end.getTime() <= Date.now()) return;
+      const when = end.toLocaleString(undefined, { year:'numeric', month:'long', day:'numeric', hour:'2-digit', minute:'2-digit', timeZoneName:'short' });
+      note.textContent = '';
+      const strong = document.createElement('strong');
+      strong.textContent = 'Your free trial ends on ' + when + '.';
+      note.appendChild(strong);
+      note.appendChild(document.createTextNode(' Your first payment is taken then. Cancel before this time and you pay nothing.'));
+      note.style.display = 'block';
+    } catch (e) { console.warn('Trial end date not available:', e && e.message); }
+  })();
+
   // Buttons
   const upBtn      = document.getElementById('gc-upgrade');
   const lifeBtn    = document.getElementById('gc-lifetime');
