@@ -205,15 +205,15 @@ nav{position:fixed;top:0;left:0;right:0;z-index:100;background:rgba(15,17,23,0.9
       <div id="business-fields" style="display:none;">
         <div class="field">
           <label>Legal business name <span class="req">*</span></label>
-          <input type="text" id="p-legal-name" placeholder="As it should appear on the invoice" autocomplete="organization" maxlength="120" oninput="validateCard()">
+          <input type="text" id="p-legal-name" placeholder="As it should appear on the invoice" autocomplete="organization" maxlength="120" oninput="onBusinessInput()">
         </div>
         <div class="field">
           <label>Business address <span class="req">*</span></label>
-          <input type="text" id="p-address" placeholder="Street and number" autocomplete="address-line1" maxlength="120" oninput="validateCard()">
+          <input type="text" id="p-address" placeholder="Street and number" autocomplete="address-line1" maxlength="120" oninput="onBusinessInput()">
         </div>
         <div class="field">
           <label>City <span class="req">*</span></label>
-          <input type="text" id="p-city" autocomplete="address-level2" maxlength="80" oninput="validateCard()">
+          <input type="text" id="p-city" autocomplete="address-level2" maxlength="80" oninput="onBusinessInput()">
         </div>
       </div>
 
@@ -608,13 +608,20 @@ function onBillingChange(){
   }
   renderDisclosure();
   if (countryBlocked()) { TAX = null; return; }
-  if (QUOTE && QUOTE.tax_enabled && country && (!taxNeedsPostal(country) || document.getElementById('p-postal').value.trim()) && (country !== 'United States' || document.getElementById('p-state').value)) {
+  if (QUOTE && QUOTE.tax_enabled && country && businessFieldsOk() && (!taxNeedsPostal(country) || document.getElementById('p-postal').value.trim()) && (country !== 'United States' || document.getElementById('p-state').value)) {
     clearTimeout(taxTimer);   // renderDisclosure may already have scheduled one: keep a single request
     taxTimer = setTimeout(function () { taxTimer = null; loadTax(); }, 600);
   }
 }
+// A business must give its name and address before the server accepts the billing details, so the tax is
+// asked for only once those are filled in (and again as soon as they are complete).
+function onBusinessInput(){
+  validateCard();
+  if (QUOTE && QUOTE.tax_enabled && businessFieldsOk() && !countryBlocked() && !(TAX && TAX.key === billingKey())) onBillingChange();
+}
 async function loadTax(){
   if (countryBlocked()) return;   // nothing is sent for a country we do not sell to
+  if (!businessFieldsOk()) { TAX = null; return; }   // business details not complete yet: nothing to calculate
   const key = billingKey();
   try {
     const session = await getUsableSession();

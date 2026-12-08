@@ -679,3 +679,13 @@ test("the payment page asks for a US state, and the options match the server's l
   assert.match(html, /function locationOk\(\)/);
   assert.match(html, /!countryBlocked\(\) && locationOk\(\)/);
 });
+
+test("business buyers: the payment page asks for tax only once name, address and city are filled in", () => {
+  const html = readFileSync(new URL("../../payment/index.html", import.meta.url), "utf8");
+  assert.match(html, /function onBusinessInput\(\)/);
+  for (const id of ["p-legal-name", "p-address", "p-city"]) {
+    assert.match(html, new RegExp('id="' + id + '"[^>]*oninput="onBusinessInput\\(\\)"'));
+  }
+  assert.match(html, /if \(!businessFieldsOk\(\)\) \{ TAX = null; return; \}/);
+  assert.match(html, /country && businessFieldsOk\(\) && /);
+});
