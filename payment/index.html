@@ -752,18 +752,8 @@ function renderDisclosure(){
     const m = moneyText(plan);
     if (!m) return;
     const per = plan === 'lifetime' ? ' once' : ' / month';
-    const t = taxForPlan(plan);
-    el.textContent = '';
-    if (t && t.tax_cents > 0) {
-      // The total including tax is the price the customer will pay; the base price and tax are underneath.
-      el.appendChild(document.createTextNode(moneyFromCents(t.total_cents, plan) + per));
-      const note = document.createElement('span');
-      note.style.cssText = 'display:block;font-size:11px;font-weight:400;opacity:.85;';
-      note.textContent = 'incl. ' + moneyFromCents(t.tax_cents, plan) + ' tax';
-      el.appendChild(note);
-    } else {
-      el.appendChild(document.createTextNode(m + per));
-    }
+    // The plan tiles always show the plain price. Tax and the total appear only in the payment section.
+    el.textContent = m + per;
   });
   // Plan switched: the tax amount depends on the price, so ask Stripe again.
   if (QUOTE && QUOTE.tax_enabled && !(TAX && TAX.key === billingKey()) && billingInput().country && !taxTimer) {

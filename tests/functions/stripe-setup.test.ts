@@ -599,14 +599,16 @@ test("prepare accepts the Operator and Lifetime totals from the same calculation
   assert.equal((t.calls.recordConsent[0][0] as Record<string, any>).total_cents, 11979);
 });
 
-test("the payment page shows the total including tax from one calculation, for all plans, in the tiles and on the button", () => {
+test("the payment page shows the total including tax from one calculation, for all plans, in the payment section only (plan tiles stay plain)", () => {
   const html = readFileSync(new URL("../../payment/index.html", import.meta.url), "utf8");
   assert.match(html, /function taxForPlan\(plan\)/);
   assert.match(html, /TAX\.plans\[plan\]/);
   // Switching plan must not ask Stripe again: the plan is not part of the cache key.
   assert.match(html, /function billingKey\(\)\{ const b = billingInput\(\); return b\.customer_type/);
   assert.ok(!/function billingKey\(\)\{[^}]*currentPlan/.test(html), "billingKey must not depend on the plan");
-  assert.match(html, /'incl\. ' \+ moneyFromCents\(t\.tax_cents, plan\) \+ ' tax'/);
+  // The plan tiles show the plain price only; tax and the total live in the payment section.
+  assert.ok(!/'incl\. ' \+ moneyFromCents/.test(html), "plan tiles must not show tax");
+  assert.match(html, /el\.textContent = m \+ per;/);
   assert.match(html, /const ctaMoney = /);
 });
 
