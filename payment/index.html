@@ -75,8 +75,9 @@ nav{position:fixed;top:0;left:0;right:0;z-index:100;background:rgba(15,17,23,0.9
 .plan-opt.sel .plan-opt-price{color:#C8861E;}
 
 /* PAYMENT */
-.trial-note{background:rgba(200,134,30,0.06);border:0.5px solid rgba(200,134,30,0.18);border-radius:10px;padding:12px 16px;margin-bottom:18px;font-size:13px;color:#2E3140;line-height:1.6;}
+.trial-note{white-space:pre-line;background:rgba(200,134,30,0.06);border:0.5px solid rgba(200,134,30,0.18);border-radius:10px;padding:12px 16px;margin-bottom:18px;font-size:13px;color:#2E3140;line-height:1.6;}
 .trial-note strong{color:#C8861E;}
+.field-help{font-size:12.5px;color:#6B6A78;line-height:1.55;margin:-2px 0 8px;}
 
 /* Card brand logos */
 
@@ -271,7 +272,7 @@ nav{position:fixed;top:0;left:0;right:0;z-index:100;background:rgba(15,17,23,0.9
       <div class="card-title">Payment details</div>
 
       <div class="trial-note">
-        <strong>No charge today.</strong> <span id="trial-note-text">Loading today's price and trial end date…</span>
+        <strong>You pay nothing today.</strong> <span id="trial-note-text">Loading today's price and trial end date…</span>
       </div>
 
       <!-- Card brand logos -->
@@ -279,6 +280,7 @@ nav{position:fixed;top:0;left:0;right:0;z-index:100;background:rgba(15,17,23,0.9
       <!-- Card details (Stripe Elements — v28) -->
       <div class="field">
         <label>Card details <span class="req">*</span></label>
+        <div class="field-help" id="card-help">We ask for your card now so your access continues without a break after the trial.</div>
         <div id="gc-card-element"></div>
         <div id="gc-card-error" role="alert"></div>
       </div>
@@ -292,7 +294,7 @@ nav{position:fixed;top:0;left:0;right:0;z-index:100;background:rgba(15,17,23,0.9
         </label>
         <label class="consent-row" id="consent-immediate-row">
           <input type="checkbox" id="consent-immediate" onchange="validateCard()">
-          <span id="consent-immediate-text">Start my access now. I understand I lose my 14-day right to withdraw once the service is fully provided (Terms 9.2). *</span>
+          <span id="consent-immediate-text">Give me access right away. I understand that I lose my 14-day right to withdraw once the service has been fully provided (Terms 9.2). *</span>
         </label>
       </div>
 
@@ -302,7 +304,7 @@ nav{position:fixed;top:0;left:0;right:0;z-index:100;background:rgba(15,17,23,0.9
 
       <div class="secure-row">
         <svg width="11" height="13" viewBox="0 0 11 13" fill="none"><path d="M5.5 0L0 2v4c0 3.3 2.3 6.4 5.5 7C8.7 12.4 11 9.3 11 6V2L5.5 0z" fill="#8B8A98"/></svg>
-        <span class="secure-text">Secure payment by Stripe. We never see your card number. · <a href="/privacy/" target="_blank" rel="noopener" style="color:inherit;text-decoration:underline;">Privacy Policy</a></span>
+        <span class="secure-text">Your payment is securely handled by Stripe. We never see your card number. · <a href="/privacy/" target="_blank" rel="noopener" style="color:inherit;text-decoration:underline;">Privacy Policy</a></span>
       </div>
     </div>
 
@@ -667,38 +669,51 @@ function buildDisclosure(){
   const money = moneyText(plan);
   if (!money) return null;
   const tax = currentTax();
-  // "price + tax = total" once Stripe has calculated it; "no tax added" when it is zero;
-  // the VAT_NOTE fallback before a country is chosen or while tax is switched off.
-  let priceTax = null; // for monthly plans: text after the base price
-  if (tax && tax.tax_cents > 0) {
-    priceTax = { tail: ' + ' + moneyFromCents(tax.tax_cents, plan) + ' tax = ' + moneyFromCents(tax.total_cents, plan), total: moneyFromCents(tax.total_cents, plan) };
-  } else if (tax) {
-    priceTax = { tail: ' (no tax added for your location)', total: money };
-  }
+  const taxed = !!(tax && tax.tax_cents > 0);
+  const taxM = taxed ? moneyFromCents(tax.tax_cents, plan) : '';
+  const totalM = taxed ? moneyFromCents(tax.total_cents, plan) : money;
+  // What the customer pays each month, in words: with tax once Stripe has calculated it, "no tax added"
+  // when it is zero, and "+ VAT if applicable" before a country is chosen or while tax is switched off.
+  const monthlyCharge = taxed ? money + ' + ' + taxM + ' tax = ' + totalM + '/month'
+    : tax ? money + '/month (no tax added for your location)'
+    : money + '/month' + VAT_NOTE;
+  const monthlyAfter = taxed ? totalM + '/month (incl. ' + taxM + ' tax)'
+    : tax ? money + '/month (no tax added for your location)'
+    : money + '/month' + VAT_NOTE;
+  const waiver = 'Give me access right away. I understand that I lose my 14-day right to withdraw once the service has been fully provided';
   if (plan === 'lifetime') {
-    const tail = priceTax ? priceTax.tail : VAT_NOTE;
+    const lifeTail = taxed ? ' + ' + taxM + ' tax = ' + totalM : tax ? ' (no tax added for your location)' : VAT_NOTE;
+    const strong = 'Pay ' + totalM + ' once, today';
     return {
-      top: 'Pay ' + (priceTax ? priceTax.total : money) + ' once, today' + (tax && tax.tax_cents > 0 ? ' (' + money + ' + ' + moneyFromCents(tax.tax_cents, plan) + ' tax)' : '') + '. No trial, no monthly fee. Operator access for as long as GhostCoach is offered. 30-day money-back guarantee: contact us and we refund in full.',
-      box1: 'I agree to the Terms and to the ' + money + ' one-time payment' + tail + '. *',
-      box2: 'Start my access now. I understand I lose my 14-day right to withdraw once the service is fully provided; my 30-day guarantee still applies (Terms 9.2, 9.5). *',
+      strong: strong,
+      top: strong + (taxed ? ' (' + money + ' + ' + taxM + ' tax)' : '') + '. No trial, no monthly fee. Operator access for as long as GhostCoach is offered. 30-day money-back guarantee: contact us and we refund in full.',
+      box1: 'I agree to the Terms and to the ' + money + ' one-time payment' + lifeTail + '. *',
+      box2: waiver + '; my 30-day guarantee still applies (Terms 9.2, 9.5). *',
+      cardHelp: 'Your card is charged once, today.',
       price: money + ' one-time', date: 'today'
     };
   }
-  const tail = priceTax ? priceTax.tail + (tax && tax.tax_cents > 0 ? '/month' : '') : VAT_NOTE;
-  const box2 = 'Start my access now. I understand I lose my 14-day right to withdraw once the service is fully provided (Terms 9.2). *';
+  const box2 = waiver + ' (Terms 9.2). *';
   if (isReturning) {
     const name = plan === 'operator' ? 'Operator' : 'Builder';
     return {
-      top: 'Welcome back. Your ' + name + ' plan restarts today: you pay ' + (priceTax ? priceTax.total : money) + ' now, then ' + (priceTax ? priceTax.total : money) + ' a month until you cancel. Cancel any time: Account → Plan & billing.',
-      box1: 'I agree to the Terms and to ' + money + '/month' + tail + ', charged today and then automatically every month until I cancel. *',
-      box2: box2, price: money + '/month', date: 'today'
+      strong: 'Welcome back.',
+      top: 'Welcome back. Your ' + name + ' plan restarts today: you pay ' + totalM + ' now, then ' + totalM + ' a month until you cancel. Cancel any time: Account → Plan & billing.',
+      box1: 'I agree to the Terms. Today, and then every month until I cancel, I\'ll be charged ' + monthlyCharge + ' automatically. *',
+      box2: box2,
+      cardHelp: 'Your card is charged today, then every month until you cancel.',
+      price: money + '/month', date: 'today'
     };
   }
   const t = trialEndParts();
+  const strong = 'You pay nothing today.';
   return {
-    top: 'No charge today. Free until ' + t.date + ', ' + t.time + ' (' + t.utc + '). Cancel before then and you pay nothing: Account → Plan & billing.',
-    box1: 'I agree to the Terms and to ' + money + '/month' + tail + ', charged automatically from ' + t.date + ' until I cancel. *',
-    box2: box2, price: money + '/month', date: t.date
+    strong: strong,
+    top: strong + '\nYour free trial runs until ' + t.date + ', ' + t.time + ' (' + t.utc + '). After that, it\'s ' + monthlyAfter + '.\nNot for you? Cancel before then under Account → Plan & billing and you won\'t be charged.',
+    box1: 'I agree to the Terms. From ' + t.date + ', I\'ll be charged ' + monthlyCharge + ' automatically until I cancel. *',
+    box2: box2,
+    cardHelp: 'We ask for your card now so your access continues without a break after the trial. No charge until ' + t.date + '.',
+    price: money + '/month', date: t.date
   };
 }
 function renderDisclosure(){
@@ -710,11 +725,13 @@ function renderDisclosure(){
   if (note) {
     note.style.display = '';
     note.textContent = '';
-    const parts = d.top.match(/^(No charge today\.|Pay [^.]*\.|Welcome back\.)(.*)$/);
+    const hasStrong = d.strong && d.top.indexOf(d.strong) === 0;
     const strong = document.createElement('strong');
-    strong.textContent = parts ? parts[1] : '';
+    strong.textContent = hasStrong ? d.strong : '';
     note.appendChild(strong);
-    note.appendChild(document.createTextNode(parts ? parts[2] : d.top));
+    note.appendChild(document.createTextNode(hasStrong ? d.top.slice(d.strong.length) : d.top));
+    const cardHelp = document.getElementById('card-help');
+    if (cardHelp && d.cardHelp) cardHelp.textContent = d.cardHelp;
   }
 
   // Tick-box texts. "Terms" stays a link; the rest of the sentence is plain text.

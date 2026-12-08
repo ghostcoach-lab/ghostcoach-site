@@ -30,3 +30,19 @@ test('payment page hard-codes no price or trial date in the copy', () => {
   const copy = payment.slice(payment.indexOf('function buildDisclosure'), payment.indexOf('function renderDisclosure'));
   assert.doesNotMatch(copy, /US\$\d|\$\d|16 December|\b79\b|\b99\b|\b499\b/);
 });
+
+test('payment section: friendly trial copy keeps price, first-charge date, cancel path and the withdrawal waiver', () => {
+  assert.match(payment, /You pay nothing today\./);
+  assert.match(payment, /Your free trial runs until/);
+  assert.match(payment, /Cancel before then under Account → Plan & billing and you won\\'t be charged\./);
+  assert.match(payment, /I agree to the Terms\. From ' \+ t\.date \+ ', I\\'ll be charged ' \+ monthlyCharge \+ ' automatically until I cancel\./);
+  assert.match(payment, /Give me access right away\. I understand that I lose my 14-day right to withdraw once the service has been fully provided/);
+  assert.match(payment, /\(Terms 9\.2\)/);
+  assert.match(payment, /Your payment is securely handled by Stripe\. We never see your card number\./);
+});
+
+test('Terms and Privacy Policy links on the payment page open in a new tab', () => {
+  assert.match(payment, /<a href="\/terms\/" target="_blank" rel="noopener">Terms<\/a>/);
+  assert.match(payment, /a\.href = '\/terms\/'; a\.target = '_blank'; a\.rel = 'noopener'/);
+  assert.match(payment, /<a href="\/privacy\/" target="_blank" rel="noopener"/);
+});
