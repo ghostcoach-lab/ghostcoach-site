@@ -796,3 +796,13 @@ test("payment page: a verified VAT number says 'VAT reverse-charged to you', oth
   assert.ok(!/money \+ '\/month \(no tax added for your location\)'/.test(html), "the wording must come from noTaxNote");
   assert.equal((html.match(/noTaxNote/g) ?? []).length >= 4, true);
 });
+
+test("payment page: business fields follow a natural order (name, country, state, street, postal code, city, VAT number)", () => {
+  const html = readFileSync(new URL("../../payment/index.html", import.meta.url), "utf8");
+  const order = ["p-type-business", "p-legal-name", "p-country", "p-state", "p-address", "p-postal", "p-city", "p-vat"].map((id) => html.indexOf('id="' + id + '"'));
+  assert.ok(order.every((i) => i > 0), "every field exists");
+  assert.deepEqual([...order].sort((a, b) => a - b), order, "fields are in the expected order");
+  assert.ok(!html.includes('id="business-fields"'));
+  assert.equal((html.match(/class="field biz-only"/g) ?? []).length, 3);
+  assert.match(html, /querySelectorAll\('\.biz-only'\)/);
+});
