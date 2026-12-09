@@ -11,7 +11,7 @@ import { createClient } from 'https://esm.sh/@supabase/supabase-js@2';
 import Stripe           from 'https://esm.sh/stripe@14?target=deno';
 
 import { readStripeSetupConfig } from './config.ts';
-import { createStripeSetupHandler } from './handler.ts';
+import { createStripeSetupHandler, lookupVies } from './handler.ts';
 
 const stripe   = new Stripe(Deno.env.get('STRIPE_SECRET_KEY')!);
 const supabase = createClient(Deno.env.get('SUPABASE_URL')!, Deno.env.get('SB_SERVICE_ROLE_KEY')!);
@@ -72,26 +72,8 @@ const handler = createStripeSetupHandler({
     if (error) throw new Error(error.message);
   },
 
-  checkVies: async (prefix, number) => {
-    // The EU Commission's public VIES service. It is often slow or down: any doubt means "unavailable".
-    const ctl = new AbortController();
-    const timer = setTimeout(() => ctl.abort(), 8000);
-    try {
-      const res = await fetch(`https://ec.europa.eu/taxation_customs/vies/rest-api/ms/${encodeURIComponent(prefix)}/vat/${encodeURIComponent(number)}`, { signal: ctl.signal });
-      if (!res.ok) return { status: 'unavailable' as const };
-      const data = await res.json();
-      if (data?.userError && data.userError !== 'VALID' && data.userError !== 'INVALID') return { status: 'unavailable' as const };
-      if (data?.valid === true) {
-        const clean = (v: unknown) => (typeof v === 'string' && v.trim() && v.trim() !== '---' ? v.trim().slice(0, 300) : null);
-        return { status: 'valid' as const, name: clean(data.name), address: clean(data.address) };
-      }
-      return { status: data?.valid === false ? 'invalid' as const : 'unavailable' as const };
-    } catch {
-      return { status: 'unavailable' as const };
-    } finally {
-      clearTimeout(timer);
-    }
-  },
+  // The EU Commission's public VIES service. It is often slow or down: any doubt means "unavailable".
+  checkVies: (prefix, number) => lookupVies((url, init) => fetch(url, init as RequestInit), prefix, number, console.log),
   lookupCard: async ({ payment_method, payment_intent }) => {
     let pmId = payment_method ?? null;
     if (!pmId && payment_intent) {

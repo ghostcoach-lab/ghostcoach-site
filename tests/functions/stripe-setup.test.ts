@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 
 import { readStripeSetupConfig } from "../../supabase/functions/stripe-setup/config.ts";
-import { BLOCKED_COUNTRIES, COUNTRY_BLOCKED_MESSAGE, createStripeSetupHandler, isCountryBlocked, parseBilling, validateConsent } from "../../supabase/functions/stripe-setup/handler.ts";
+import { BLOCKED_COUNTRIES, COUNTRY_BLOCKED_MESSAGE, createStripeSetupHandler, isCountryBlocked, lookupVies, parseBilling, parseViesResponse, validateConsent } from "../../supabase/functions/stripe-setup/handler.ts";
 import { COUNTRY_CODES, countryCode, vatIdType } from "../../supabase/functions/stripe-setup/countries.ts";
 import { readFileSync } from "node:fs";
 
@@ -688,4 +688,103 @@ test("business buyers: the payment page asks for tax only once name, address and
   }
   assert.match(html, /if \(!businessFieldsOk\(\)\) \{ TAX = null; return; \}/);
   assert.match(html, /country && businessFieldsOk\(\) && /);
+});
+
+// ---- VIES answers, in the shape the real service sends (GET .../rest-api/ms/{country}/vat/{number}) ----
+
+test("VIES: a valid number is read from isValid, with name and address", () => {
+  const r = parseViesResponse({ isValid: true, requestDate: "2026-12-09T00:10:00.000Z", userError: "VALID", name: "ACME GMBH", address: "HAUPTSTRASSE 1\n10115 BERLIN", originalVatNumber: "123456789", vatNumber: "123456789" });
+  assert.equal(r.status, "valid");
+  assert.equal(r.name, "ACME GMBH");
+  assert.match(String(r.address), /BERLIN/);
+});
+
+test("VIES: placeholder name and address ('---') are dropped", () => {
+  const r = parseViesResponse({ isValid: true, userError: "VALID", name: "---", address: "---" });
+  assert.equal(r.status, "valid");
+  assert.equal(r.name, null);
+  assert.equal(r.address, null);
+});
+
+test("VIES: an unknown number is invalid", () => {
+  assert.equal(parseViesResponse({ isValid: false, userError: "INVALID", name: "---", address: "---" }).status, "invalid");
+  assert.equal(parseViesResponse({ isValid: false, userError: "INVALID_INPUT" }).status, "invalid");
+});
+
+test("VIES: outages and limits are 'unavailable', even when the service says isValid: false", () => {
+  for (const userError of ["MS_UNAVAILABLE", "SERVICE_UNAVAILABLE", "MS_MAX_CONCURRENT_REQ", "GLOBAL_MAX_CONCURRENT_REQ", "TIMEOUT", "VAT_BLOCKED", "IP_BLOCKED"]) {
+    assert.equal(parseViesResponse({ isValid: false, userError }).status, "unavailable", userError);
+  }
+  assert.equal(parseViesResponse({ isValid: true, userError: "MS_UNAVAILABLE" }).status, "unavailable");
+});
+
+test("VIES: the older `valid` field still works, and garbage is 'unavailable'", () => {
+  assert.equal(parseViesResponse({ valid: true, userError: "VALID" }).status, "valid");
+  assert.equal(parseViesResponse({ valid: false, userError: "INVALID" }).status, "invalid");
+  for (const bad of [null, undefined, "x", 42, {}, { userError: "VALID" }, { isValid: "true" }]) {
+    assert.equal(parseViesResponse(bad).status, "unavailable");
+  }
+});
+
+function fakeFetch(answers: Array<{ ok?: boolean; status?: number; body?: string } | Error>) {
+  const calls: Array<{ url: string; method: string }> = [];
+  const fn = async (url: string, init: Record<string, unknown>) => {
+    calls.push({ url, method: String(init.method) });
+    const a = answers[calls.length - 1] ?? new Error("no more answers");
+    if (a instanceof Error) throw a;
+    return { ok: a.ok ?? true, status: a.status ?? 200, text: async () => a.body ?? "" };
+  };
+  return { fn, calls };
+}
+
+test("VIES lookup: asks the check-vat-number address first, with country and number, and returns a valid answer", async () => {
+  const f = fakeFetch([{ body: JSON.stringify({ valid: true, name: "SAP SE", address: "WALLDORF" }) }]);
+  const logs: string[] = [];
+  const r = await lookupVies(f.fn, "DE", "143454214", (m) => logs.push(String(m)));
+  assert.equal(r.status, "valid");
+  assert.equal(f.calls.length, 1);
+  assert.equal(f.calls[0].method, "POST");
+  assert.match(f.calls[0].url, /vies\/rest-api\/check-vat-number$/);
+  assert.match(logs[0], /HTTP 200/);
+});
+
+test("VIES lookup: when the first address fails, the second one is tried", async () => {
+  const f = fakeFetch([{ ok: false, status: 500, body: "boom" }, { body: JSON.stringify({ isValid: true, userError: "VALID", name: "---", address: "---" }) }]);
+  const r = await lookupVies(f.fn, "DE", "143454214");
+  assert.equal(r.status, "valid");
+  assert.deepEqual(f.calls.map((c) => c.method), ["POST", "GET"]);
+  assert.match(f.calls[1].url, /ms\/DE\/vat\/143454214$/);
+});
+
+test("VIES lookup: a clear 'invalid' is final, an outage tries the second address, and total failure is 'unavailable'", async () => {
+  const invalid = fakeFetch([{ body: JSON.stringify({ valid: false, userError: "INVALID" }) }]);
+  assert.equal((await lookupVies(invalid.fn, "DE", "999999999")).status, "invalid");
+  assert.equal(invalid.calls.length, 1);
+  const outage = fakeFetch([{ body: JSON.stringify({ valid: false, userError: "MS_UNAVAILABLE" }) }, { body: JSON.stringify({ isValid: false, userError: "MS_UNAVAILABLE" }) }]);
+  assert.equal((await lookupVies(outage.fn, "DE", "143454214")).status, "unavailable");
+  assert.equal(outage.calls.length, 2);
+  const down = fakeFetch([new Error("network down"), { ok: false, status: 403, body: "forbidden" }]);
+  assert.equal((await lookupVies(down.fn, "DE", "143454214")).status, "unavailable");
+});
+
+test("VIES lookup: an answer that is not JSON counts as unavailable, never as valid", async () => {
+  const f = fakeFetch([{ body: "<html>maintenance</html>" }, { body: "<html>maintenance</html>" }]);
+  assert.equal((await lookupVies(f.fn, "DE", "143454214")).status, "unavailable");
+});
+
+test("VIES: the function wiring uses lookupVies and logs to the function log", () => {
+  const src = readFileSync(new URL("../../supabase/functions/stripe-setup/index.ts", import.meta.url), "utf8");
+  assert.match(src, /import \{ createStripeSetupHandler, lookupVies \} from '\.\/handler\.ts'/);
+  assert.match(src, /lookupVies\(\(url, init\) => fetch\(url, init as RequestInit\), prefix, number, console\.log\)/);
+  assert.ok(!/data\?\.valid/.test(src), "index.ts must not read the answer field itself");
+});
+
+test("a Dutch business with a verified number still pays VAT, and the message says so", async () => {
+  const nlBusiness = { ...deBusiness, country: "Netherlands", vat_id: "NL005494142B97", postal_code: "3962 EA" };
+  const t = setup({ tax: true, calc: taxed, vies: "valid" });
+  const prev = await (await t.call({ action: "tax_preview", plan: "builder", billing: nlBusiness })).json();
+  assert.equal(prev.vat_check.status, "valid");
+  assert.ok(prev.tax_cents > 0);
+  assert.match(prev.vat_check.message, /VAT still applies/);
+  assert.ok(!/reverse charge/i.test(prev.vat_check.message));
 });

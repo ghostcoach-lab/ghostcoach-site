@@ -103,6 +103,61 @@ export interface ViesResult {
   address?: string | null;
 }
 
+// Turns the answer of the EU Commission's VIES service into one of three results. Any doubt means "unavailable".
+// The service answers with `isValid` (older descriptions say `valid`, so both are read) and a `userError` code.
+// A national outage also comes back as HTTP 200 with isValid: false, so the code decides, not the boolean.
+export function parseViesResponse(data: unknown): ViesResult {
+  const d = data as { isValid?: unknown; valid?: unknown; userError?: unknown; name?: unknown; address?: unknown } | null;
+  if (!d || typeof d !== "object") return { status: "unavailable" };
+  const flag = typeof d.isValid === "boolean" ? d.isValid : typeof d.valid === "boolean" ? d.valid : null;
+  const code = typeof d.userError === "string" ? d.userError : null;
+  const clean = (v: unknown) => (typeof v === "string" && v.trim() && v.trim() !== "---" ? v.trim().slice(0, 300) : null);
+  if (flag === true && (code === null || code === "VALID")) return { status: "valid", name: clean(d.name), address: clean(d.address) };
+  if (flag === false && (code === null || code === "INVALID" || code === "INVALID_INPUT")) return { status: "invalid" };
+  return { status: "unavailable" };
+}
+
+// Asks the EU Commission's VIES service about one VAT number. Two documented addresses are tried: the
+// check-vat-number address first (POST), then the one the VIES website itself uses (GET). Any doubt means
+// "unavailable". What the service answered is written to the function log so a failure can be explained.
+export async function lookupVies(
+  fetchImpl: (url: string, init: Record<string, unknown>) => Promise<{ ok: boolean; status: number; text(): Promise<string> }>,
+  prefix: string,
+  number: string,
+  log: (...args: unknown[]) => void = () => {},
+  timeoutMs = 6000,
+): Promise<ViesResult> {
+  const base = "https://ec.europa.eu/taxation_customs/vies/rest-api";
+  const headers = { "Accept": "application/json", "User-Agent": "GhostCoach-VAT-check/1.0 (+https://getghostcoach.com)" };
+  const attempts: Array<{ name: string; url: string; init: Record<string, unknown> }> = [
+    { name: "POST check-vat-number", url: `${base}/check-vat-number`,
+      init: { method: "POST", headers: { ...headers, "Content-Type": "application/json" }, body: JSON.stringify({ countryCode: prefix, vatNumber: number }) } },
+    { name: "GET ms/vat", url: `${base}/ms/${encodeURIComponent(prefix)}/vat/${encodeURIComponent(number)}`,
+      init: { method: "GET", headers } },
+  ];
+  let last: ViesResult = { status: "unavailable" };
+  for (const a of attempts) {
+    const ctl = new AbortController();
+    const timer = setTimeout(() => ctl.abort(), timeoutMs);
+    try {
+      const res = await fetchImpl(a.url, { ...a.init, signal: ctl.signal });
+      const text = await res.text();
+      log(`stripe-setup: VIES ${a.name} ${prefix} -> HTTP ${res.status}: ${text.slice(0, 300)}`);
+      if (!res.ok) continue;
+      let data: unknown = null;
+      try { data = JSON.parse(text); } catch { continue; }
+      const parsed = parseViesResponse(data);
+      if (parsed.status !== "unavailable") return parsed;   // a clear answer: valid or invalid
+      last = parsed;
+    } catch (err) {
+      log(`stripe-setup: VIES ${a.name} ${prefix} failed: ${(err as Error)?.message ?? err}`);
+    } finally {
+      clearTimeout(timer);
+    }
+  }
+  return last;
+}
+
 // What we know about the VAT number the customer gave. Only "valid" removes VAT (reverse charge).
 export interface VatCheck {
   status: "none" | "valid" | "invalid" | "unavailable";
@@ -368,6 +423,11 @@ export function createStripeSetupHandler(deps: StripeSetupDeps) {
         }
         const mine = plans[forPlan];
         if (!mine) throw new Error("Stripe Tax did not return a result for the plan");
+        // A verified number does not always mean 0% (a Dutch business buying from a Dutch seller still pays VAT).
+        // Say what actually happens, never "reverse charge" while tax is being added.
+        if (vat.status === "valid" && mine.tax_cents > 0) {
+          vat_check.message = "VAT number verified. VAT still applies to this purchase.";
+        }
         return { enabled: true, tax_cents: mine.tax_cents, total_cents: mine.total_cents, currency: price.currency, plans, vat_check };
       }
 
