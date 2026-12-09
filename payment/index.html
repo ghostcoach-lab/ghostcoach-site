@@ -677,19 +677,22 @@ function buildDisclosure(){
   if (!money) return null;
   const tax = currentTax();
   const taxed = !!(tax && tax.tax_cents > 0);
+  // No tax because a VAT number was verified (EU reverse charge) reads differently from "no tax for your location".
+  const reverseCharge = !!(tax && !taxed && TAX && TAX.vat_check && TAX.vat_check.status === 'valid');
+  const noTaxNote = reverseCharge ? '(VAT reverse-charged to you)' : '(no tax added for your location)';
   const taxM = taxed ? moneyFromCents(tax.tax_cents, plan) : '';
   const totalM = taxed ? moneyFromCents(tax.total_cents, plan) : money;
   // What the customer pays each month, in words: with tax once Stripe has calculated it, "no tax added"
   // when it is zero, and "+ VAT if applicable" before a country is chosen or while tax is switched off.
   const monthlyCharge = taxed ? money + ' + ' + taxM + ' tax = ' + totalM + '/month'
-    : tax ? money + '/month (no tax added for your location)'
+    : tax ? money + '/month ' + noTaxNote
     : money + '/month' + VAT_NOTE;
   const monthlyAfter = taxed ? totalM + '/month (incl. ' + taxM + ' tax)'
-    : tax ? money + '/month (no tax added for your location)'
+    : tax ? money + '/month ' + noTaxNote
     : money + '/month' + VAT_NOTE;
   const waiver = 'Give me access right away. I understand that I lose my 14-day right to withdraw once the service has been fully provided';
   if (plan === 'lifetime') {
-    const lifeTail = taxed ? ' + ' + taxM + ' tax = ' + totalM : tax ? ' (no tax added for your location)' : VAT_NOTE;
+    const lifeTail = taxed ? ' + ' + taxM + ' tax = ' + totalM : tax ? ' ' + noTaxNote : VAT_NOTE;
     const strong = 'Pay ' + totalM + ' once, today';
     return {
       strong: strong,

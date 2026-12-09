@@ -788,3 +788,11 @@ test("a Dutch business with a verified number still pays VAT, and the message sa
   assert.match(prev.vat_check.message, /VAT still applies/);
   assert.ok(!/reverse charge/i.test(prev.vat_check.message));
 });
+
+test("payment page: a verified VAT number says 'VAT reverse-charged to you', other zero-tax cases keep 'no tax added for your location'", () => {
+  const html = readFileSync(new URL("../../payment/index.html", import.meta.url), "utf8");
+  assert.match(html, /TAX\.vat_check && TAX\.vat_check\.status === 'valid'/);
+  assert.match(html, /'\(VAT reverse-charged to you\)' : '\(no tax added for your location\)'/);
+  assert.ok(!/money \+ '\/month \(no tax added for your location\)'/.test(html), "the wording must come from noTaxNote");
+  assert.equal((html.match(/noTaxNote/g) ?? []).length >= 4, true);
+});
