@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 
 import { readStripeSetupConfig } from "../../supabase/functions/stripe-setup/config.ts";
-import { BLOCKED_COUNTRIES, COUNTRY_BLOCKED_MESSAGE, createStripeSetupHandler, isCountryBlocked, parseBilling, validateConsent } from "../../supabase/functions/stripe-setup/handler.ts";
+import { BLOCKED_COUNTRIES, COUNTRY_BLOCKED_MESSAGE, createStripeSetupHandler, isCountryBlocked, parseBilling, parseViesResponse, validateConsent } from "../../supabase/functions/stripe-setup/handler.ts";
 import { COUNTRY_CODES, countryCode, vatIdType } from "../../supabase/functions/stripe-setup/countries.ts";
 import { readFileSync } from "node:fs";
 
@@ -688,4 +688,57 @@ test("business buyers: the payment page asks for tax only once name, address and
   }
   assert.match(html, /if \(!businessFieldsOk\(\)\) \{ TAX = null; return; \}/);
   assert.match(html, /country && businessFieldsOk\(\) && /);
+});
+
+// ---- VIES answers, in the shape the real service sends (GET .../rest-api/ms/{country}/vat/{number}) ----
+
+test("VIES: a valid number is read from isValid, with name and address", () => {
+  const r = parseViesResponse({ isValid: true, requestDate: "2026-12-09T00:10:00.000Z", userError: "VALID", name: "ACME GMBH", address: "HAUPTSTRASSE 1\n10115 BERLIN", originalVatNumber: "123456789", vatNumber: "123456789" });
+  assert.equal(r.status, "valid");
+  assert.equal(r.name, "ACME GMBH");
+  assert.match(String(r.address), /BERLIN/);
+});
+
+test("VIES: placeholder name and address ('---') are dropped", () => {
+  const r = parseViesResponse({ isValid: true, userError: "VALID", name: "---", address: "---" });
+  assert.equal(r.status, "valid");
+  assert.equal(r.name, null);
+  assert.equal(r.address, null);
+});
+
+test("VIES: an unknown number is invalid", () => {
+  assert.equal(parseViesResponse({ isValid: false, userError: "INVALID", name: "---", address: "---" }).status, "invalid");
+  assert.equal(parseViesResponse({ isValid: false, userError: "INVALID_INPUT" }).status, "invalid");
+});
+
+test("VIES: outages and limits are 'unavailable', even when the service says isValid: false", () => {
+  for (const userError of ["MS_UNAVAILABLE", "SERVICE_UNAVAILABLE", "MS_MAX_CONCURRENT_REQ", "GLOBAL_MAX_CONCURRENT_REQ", "TIMEOUT", "VAT_BLOCKED", "IP_BLOCKED"]) {
+    assert.equal(parseViesResponse({ isValid: false, userError }).status, "unavailable", userError);
+  }
+  assert.equal(parseViesResponse({ isValid: true, userError: "MS_UNAVAILABLE" }).status, "unavailable");
+});
+
+test("VIES: the older `valid` field still works, and garbage is 'unavailable'", () => {
+  assert.equal(parseViesResponse({ valid: true, userError: "VALID" }).status, "valid");
+  assert.equal(parseViesResponse({ valid: false, userError: "INVALID" }).status, "invalid");
+  for (const bad of [null, undefined, "x", 42, {}, { userError: "VALID" }, { isValid: "true" }]) {
+    assert.equal(parseViesResponse(bad).status, "unavailable");
+  }
+});
+
+test("VIES: the function wiring uses parseViesResponse on the real service answer", () => {
+  const src = readFileSync(new URL("../../supabase/functions/stripe-setup/index.ts", import.meta.url), "utf8");
+  assert.match(src, /import \{ createStripeSetupHandler, parseViesResponse \} from '\.\/handler\.ts'/);
+  assert.match(src, /return parseViesResponse\(await res\.json\(\)\)/);
+  assert.ok(!/data\?\.valid/.test(src), "index.ts must not read the answer field itself");
+});
+
+test("a Dutch business with a verified number still pays VAT, and the message says so", async () => {
+  const nlBusiness = { ...deBusiness, country: "Netherlands", vat_id: "NL005494142B97", postal_code: "3962 EA" };
+  const t = setup({ tax: true, calc: taxed, vies: "valid" });
+  const prev = await (await t.call({ action: "tax_preview", plan: "builder", billing: nlBusiness })).json();
+  assert.equal(prev.vat_check.status, "valid");
+  assert.ok(prev.tax_cents > 0);
+  assert.match(prev.vat_check.message, /VAT still applies/);
+  assert.ok(!/reverse charge/i.test(prev.vat_check.message));
 });
