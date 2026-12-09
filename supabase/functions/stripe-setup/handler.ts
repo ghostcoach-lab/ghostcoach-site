@@ -117,6 +117,47 @@ export function parseViesResponse(data: unknown): ViesResult {
   return { status: "unavailable" };
 }
 
+// Asks the EU Commission's VIES service about one VAT number. Two documented addresses are tried: the
+// check-vat-number address first (POST), then the one the VIES website itself uses (GET). Any doubt means
+// "unavailable". What the service answered is written to the function log so a failure can be explained.
+export async function lookupVies(
+  fetchImpl: (url: string, init: Record<string, unknown>) => Promise<{ ok: boolean; status: number; text(): Promise<string> }>,
+  prefix: string,
+  number: string,
+  log: (...args: unknown[]) => void = () => {},
+  timeoutMs = 6000,
+): Promise<ViesResult> {
+  const base = "https://ec.europa.eu/taxation_customs/vies/rest-api";
+  const headers = { "Accept": "application/json", "User-Agent": "GhostCoach-VAT-check/1.0 (+https://getghostcoach.com)" };
+  const attempts: Array<{ name: string; url: string; init: Record<string, unknown> }> = [
+    { name: "POST check-vat-number", url: `${base}/check-vat-number`,
+      init: { method: "POST", headers: { ...headers, "Content-Type": "application/json" }, body: JSON.stringify({ countryCode: prefix, vatNumber: number }) } },
+    { name: "GET ms/vat", url: `${base}/ms/${encodeURIComponent(prefix)}/vat/${encodeURIComponent(number)}`,
+      init: { method: "GET", headers } },
+  ];
+  let last: ViesResult = { status: "unavailable" };
+  for (const a of attempts) {
+    const ctl = new AbortController();
+    const timer = setTimeout(() => ctl.abort(), timeoutMs);
+    try {
+      const res = await fetchImpl(a.url, { ...a.init, signal: ctl.signal });
+      const text = await res.text();
+      log(`stripe-setup: VIES ${a.name} ${prefix} -> HTTP ${res.status}: ${text.slice(0, 300)}`);
+      if (!res.ok) continue;
+      let data: unknown = null;
+      try { data = JSON.parse(text); } catch { continue; }
+      const parsed = parseViesResponse(data);
+      if (parsed.status !== "unavailable") return parsed;   // a clear answer: valid or invalid
+      last = parsed;
+    } catch (err) {
+      log(`stripe-setup: VIES ${a.name} ${prefix} failed: ${(err as Error)?.message ?? err}`);
+    } finally {
+      clearTimeout(timer);
+    }
+  }
+  return last;
+}
+
 // What we know about the VAT number the customer gave. Only "valid" removes VAT (reverse charge).
 export interface VatCheck {
   status: "none" | "valid" | "invalid" | "unavailable";

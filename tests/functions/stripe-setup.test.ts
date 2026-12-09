@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 
 import { readStripeSetupConfig } from "../../supabase/functions/stripe-setup/config.ts";
-import { BLOCKED_COUNTRIES, COUNTRY_BLOCKED_MESSAGE, createStripeSetupHandler, isCountryBlocked, parseBilling, parseViesResponse, validateConsent } from "../../supabase/functions/stripe-setup/handler.ts";
+import { BLOCKED_COUNTRIES, COUNTRY_BLOCKED_MESSAGE, createStripeSetupHandler, isCountryBlocked, lookupVies, parseBilling, parseViesResponse, validateConsent } from "../../supabase/functions/stripe-setup/handler.ts";
 import { COUNTRY_CODES, countryCode, vatIdType } from "../../supabase/functions/stripe-setup/countries.ts";
 import { readFileSync } from "node:fs";
 
@@ -726,10 +726,56 @@ test("VIES: the older `valid` field still works, and garbage is 'unavailable'", 
   }
 });
 
-test("VIES: the function wiring uses parseViesResponse on the real service answer", () => {
+function fakeFetch(answers: Array<{ ok?: boolean; status?: number; body?: string } | Error>) {
+  const calls: Array<{ url: string; method: string }> = [];
+  const fn = async (url: string, init: Record<string, unknown>) => {
+    calls.push({ url, method: String(init.method) });
+    const a = answers[calls.length - 1] ?? new Error("no more answers");
+    if (a instanceof Error) throw a;
+    return { ok: a.ok ?? true, status: a.status ?? 200, text: async () => a.body ?? "" };
+  };
+  return { fn, calls };
+}
+
+test("VIES lookup: asks the check-vat-number address first, with country and number, and returns a valid answer", async () => {
+  const f = fakeFetch([{ body: JSON.stringify({ valid: true, name: "SAP SE", address: "WALLDORF" }) }]);
+  const logs: string[] = [];
+  const r = await lookupVies(f.fn, "DE", "143454214", (m) => logs.push(String(m)));
+  assert.equal(r.status, "valid");
+  assert.equal(f.calls.length, 1);
+  assert.equal(f.calls[0].method, "POST");
+  assert.match(f.calls[0].url, /vies\/rest-api\/check-vat-number$/);
+  assert.match(logs[0], /HTTP 200/);
+});
+
+test("VIES lookup: when the first address fails, the second one is tried", async () => {
+  const f = fakeFetch([{ ok: false, status: 500, body: "boom" }, { body: JSON.stringify({ isValid: true, userError: "VALID", name: "---", address: "---" }) }]);
+  const r = await lookupVies(f.fn, "DE", "143454214");
+  assert.equal(r.status, "valid");
+  assert.deepEqual(f.calls.map((c) => c.method), ["POST", "GET"]);
+  assert.match(f.calls[1].url, /ms\/DE\/vat\/143454214$/);
+});
+
+test("VIES lookup: a clear 'invalid' is final, an outage tries the second address, and total failure is 'unavailable'", async () => {
+  const invalid = fakeFetch([{ body: JSON.stringify({ valid: false, userError: "INVALID" }) }]);
+  assert.equal((await lookupVies(invalid.fn, "DE", "999999999")).status, "invalid");
+  assert.equal(invalid.calls.length, 1);
+  const outage = fakeFetch([{ body: JSON.stringify({ valid: false, userError: "MS_UNAVAILABLE" }) }, { body: JSON.stringify({ isValid: false, userError: "MS_UNAVAILABLE" }) }]);
+  assert.equal((await lookupVies(outage.fn, "DE", "143454214")).status, "unavailable");
+  assert.equal(outage.calls.length, 2);
+  const down = fakeFetch([new Error("network down"), { ok: false, status: 403, body: "forbidden" }]);
+  assert.equal((await lookupVies(down.fn, "DE", "143454214")).status, "unavailable");
+});
+
+test("VIES lookup: an answer that is not JSON counts as unavailable, never as valid", async () => {
+  const f = fakeFetch([{ body: "<html>maintenance</html>" }, { body: "<html>maintenance</html>" }]);
+  assert.equal((await lookupVies(f.fn, "DE", "143454214")).status, "unavailable");
+});
+
+test("VIES: the function wiring uses lookupVies and logs to the function log", () => {
   const src = readFileSync(new URL("../../supabase/functions/stripe-setup/index.ts", import.meta.url), "utf8");
-  assert.match(src, /import \{ createStripeSetupHandler, parseViesResponse \} from '\.\/handler\.ts'/);
-  assert.match(src, /return parseViesResponse\(await res\.json\(\)\)/);
+  assert.match(src, /import \{ createStripeSetupHandler, lookupVies \} from '\.\/handler\.ts'/);
+  assert.match(src, /lookupVies\(\(url, init\) => fetch\(url, init as RequestInit\), prefix, number, console\.log\)/);
   assert.ok(!/data\?\.valid/.test(src), "index.ts must not read the answer field itself");
 });
 
