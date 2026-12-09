@@ -202,19 +202,9 @@ nav{position:fixed;top:0;left:0;right:0;z-index:100;background:rgba(15,17,23,0.9
         </div>
       </div>
 
-      <div id="business-fields" style="display:none;">
-        <div class="field">
-          <label>Legal business name <span class="req">*</span></label>
-          <input type="text" id="p-legal-name" placeholder="As it should appear on the invoice" autocomplete="organization" maxlength="120" oninput="onBusinessInput()">
-        </div>
-        <div class="field">
-          <label>Business address <span class="req">*</span></label>
-          <input type="text" id="p-address" placeholder="Street and number" autocomplete="address-line1" maxlength="120" oninput="onBusinessInput()">
-        </div>
-        <div class="field">
-          <label>City <span class="req">*</span></label>
-          <input type="text" id="p-city" autocomplete="address-level2" maxlength="80" oninput="onBusinessInput()">
-        </div>
+      <div class="field biz-only" style="display:none;">
+        <label>Legal business name <span class="req">*</span></label>
+        <input type="text" id="p-legal-name" placeholder="As it should appear on the invoice" autocomplete="organization" maxlength="120" oninput="onBusinessInput()">
       </div>
 
       <div class="field">
@@ -232,9 +222,19 @@ nav{position:fixed;top:0;left:0;right:0;z-index:100;background:rgba(15,17,23,0.9
         </select>
       </div>
 
+      <div class="field biz-only" style="display:none;">
+        <label>Business address <span class="req">*</span></label>
+        <input type="text" id="p-address" placeholder="Street and number" autocomplete="address-line1" maxlength="120" oninput="onBusinessInput()">
+      </div>
+
       <div class="field">
         <label>Postal code <span class="req" id="postal-req" style="display:none;">*</span></label>
         <input type="text" id="p-postal" placeholder="Used to calculate tax" autocomplete="postal-code" maxlength="20" oninput="onBillingChange()">
+      </div>
+
+      <div class="field biz-only" style="display:none;">
+        <label>City <span class="req">*</span></label>
+        <input type="text" id="p-city" autocomplete="address-level2" maxlength="80" oninput="onBusinessInput()">
       </div>
 
       <div class="field" id="vat-field" style="display:none;">
@@ -589,8 +589,7 @@ function currentTax(){
 function onBillingChange(){
   const country = document.getElementById('p-country').value;
   const biz = isBusiness();
-  const bizFields = document.getElementById('business-fields');
-  if (bizFields) bizFields.style.display = biz ? '' : 'none';
+  document.querySelectorAll('.biz-only').forEach(function (el) { el.style.display = biz ? '' : 'none'; });
   const showVat = biz && VAT_COUNTRIES.indexOf(country) !== -1;
   const vatField = document.getElementById('vat-field');
   if (vatField) vatField.style.display = showVat ? '' : 'none';
