@@ -73,6 +73,12 @@ export function internalError(error: unknown): Response {
 export const MARCUS_OPENING_TURN =
   "(New session starting. Greet me and ask your one diagnostic question, per your instructions.)";
 
+// Used when there is no earlier coaching session on record: the person is new, so the
+// greeting must not say "welcome back" or refer to earlier conversations.
+export const MARCUS_FIRST_SESSION_OPENING_TURN =
+  "(New session starting. This is my first session with you and you have no earlier sessions with me on record, " +
+  "so do not say \"welcome back\" and do not refer to earlier conversations. Greet me as a new client and ask your one diagnostic question, per your instructions.)";
+
 function renderSessionHistory(sessions: RecentSessionRow[]): string {
   const coachingSessions = sessions.filter((session) => session.is_pricing_audit === false);
   if (coachingSessions.length === 0) return "";
@@ -131,10 +137,13 @@ export function createMarcusChatHandler(
         sha256: promptHash,
         audit_block: auditBlock !== "",
       });
+      const openingTurn = recentSessions.some((session) => session.is_pricing_audit === false)
+        ? MARCUS_OPENING_TURN
+        : MARCUS_FIRST_SESSION_OPENING_TURN;
       const messages = body.messages.length === 0
-        ? [{ role: "user" as const, content: MARCUS_OPENING_TURN }]
+        ? [{ role: "user" as const, content: openingTurn }]
         : body.messages[0]?.role !== "user"
-        ? [{ role: "user" as const, content: MARCUS_OPENING_TURN }, ...body.messages]
+        ? [{ role: "user" as const, content: openingTurn }, ...body.messages]
         : body.messages;
       const result = await dependencies.createMessage({
         model: "claude-sonnet-4-6",
