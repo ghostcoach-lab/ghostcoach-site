@@ -222,7 +222,7 @@ test("a browser preflight succeeds without authentication", async () => {
   assert.equal(response.headers.get("access-control-allow-origin"), "*");
 });
 
-test("an empty conversation preserves the deployed model request and opening turn", async () => {
+test("an empty conversation with no earlier sessions gets the first-session opening turn", async () => {
   const { handler, calls } = setup();
   const response = await handler(post({
     messages: [],
@@ -245,12 +245,12 @@ test("an empty conversation preserves the deployed model request and opening tur
     system: "Coach Mina of Ledger at Growing toward Reach 10k MRR (42%).",
     messages: [{
       role: "user",
-      content: "(New session starting. Greet me and ask your one diagnostic question, per your instructions.)",
+      content: "(New session starting. This is my first session with you and you have no earlier sessions with me on record, so do not say \"welcome back\" and do not refer to earlier conversations. Greet me as a new client and ask your one diagnostic question, per your instructions.)",
     }],
   });
 });
 
-test("a conversation not starting with a user turn gets the deployed opening turn prepended", async () => {
+test("a conversation not starting with a user turn gets the first-session opening turn prepended", async () => {
   const { handler, calls } = setup();
   const supplied = [
     { role: "assistant", content: "What are you building?" },
@@ -262,7 +262,7 @@ test("a conversation not starting with a user turn gets the deployed opening tur
   assert.deepEqual((calls.model[0] as any).messages, [
     {
       role: "user",
-      content: "(New session starting. Greet me and ask your one diagnostic question, per your instructions.)",
+      content: "(New session starting. This is my first session with you and you have no earlier sessions with me on record, so do not say \"welcome back\" and do not refer to earlier conversations. Greet me as a new client and ask your one diagnostic question, per your instructions.)",
     },
     ...supplied,
   ]);
@@ -416,3 +416,32 @@ for (const [name, content, expected] of [
     assert.deepEqual(await response.json(), { reply: expected });
   });
 }
+
+test("a person with earlier coaching sessions keeps the normal opening turn", async () => {
+  const { handler, calls } = setup({
+    readRecentSessions: async () => [{
+      session_number: 1,
+      summary: "Chose a niche",
+      action_committed: "Interview 3 customers",
+      created_at: "2026-10-01T09:00:00.000Z",
+      is_pricing_audit: false,
+    }],
+  });
+
+  await handler(post({ messages: [], profile: { firstname: "Mina" }, session_id: "session-2" }));
+
+  assert.deepEqual((calls.model[0] as any).messages, [{
+    role: "user",
+    content: "(New session starting. Greet me and ask your one diagnostic question, per your instructions.)",
+  }]);
+});
+
+test("the first-session opening turn forbids a welcome-back greeting", async () => {
+  const { handler, calls } = setup();
+
+  await handler(post({ messages: [], profile: { firstname: "Mina" }, session_id: "session-1" }));
+
+  const content = (calls.model[0] as any).messages[0].content as string;
+  assert.match(content, /first session/);
+  assert.match(content, /do not say "welcome back"/);
+});
