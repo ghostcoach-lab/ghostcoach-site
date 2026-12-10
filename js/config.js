@@ -26,11 +26,10 @@ const GC = {
   // contract pass integration testing and receive frontend release approval.
   PRICING_AUDIT_ENABLED: true,
 
-  // Stripe publishable key — safe for frontend.
-  // TEST MODE (sandbox) while checkout is being tested. Before launch this must go back to the live key:
-  //   pk_live_51TVXLDB9jjODOg4lRu9v53PWpwuziCFILIeMk0fjVmWKtIh5GdS6Iosrp2f75JtlJ71uJlmYLaXkPBpQluNe3dai00ibEptsp7
-  // together with the live STRIPE_SECRET_KEY and live price IDs in Supabase. See docs/stripe-go-live-switch.md.
-  STRIPE_KEY: 'pk_test_51TTgErCwJBxjKaPH3yZRNzRYJBUTLOpTFNwn2IyA6jTwjji8aCr9kqER9dmoHSfCCMvnozznJeFxx1YNyANbgEnf00C3rGkj8j',
+  // Stripe publishable key — safe for frontend. LIVE mode.
+  // Must always match the secrets in Supabase (STRIPE_SECRET_KEY = sk_live_…, live price IDs).
+  // To test in the sandbox again, see docs/stripe-go-live-switch.md.
+  STRIPE_KEY: 'pk_live_51TVXLDB9jjODOg4lRu9v53PWpwuziCFILIeMk0fjVmWKtIh5GdS6Iosrp2f75JtlJ71uJlmYLaXkPBpQluNe3dai00ibEptsp7',
 
   // Stripe price IDs (LIVE mode)
   STRIPE_PRICE_BUILDER:  'price_1URY0KB9jjODOg4lYde3nM8M',   // live Builder $79/mo
